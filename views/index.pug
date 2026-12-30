@@ -163,6 +163,8 @@ html(lang='en')
             label(for='review-filter') Show
               select#review-filter
                 option(value='') Unassigned
+          p.help Drag a card's Move button to reorder points, or focus it and use the arrow keys.
+          p#point-order-status.help(role='status' aria-live='polite')
           #findings.findings
           h3 Deleted points
           #deleted-points.deleted-points

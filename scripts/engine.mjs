@@ -317,12 +317,28 @@ async function currentFindings(project) {
       return cited && Number.isInteger(citation.start) && Number.isInteger(citation.end) && citation.start >= 1 && citation.end <= cited.lines.length
         ? cited.lines.slice(citation.start - 1, citation.end).map((line, index) => `L${citation.start + index} ${line}`).join('\n') : '';
     }) })));
+  const order = await readJson(path.join(project.root, 'findings', 'point-order.json'), []);
+  if (!Array.isArray(order) || order.some(id => typeof id !== 'string') || new Set(order).size !== order.length) throw new Error('Invalid point order.');
+  const positions = new Map(order.map((id, index) => [id, index]));
+  findings.sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
   const issues = records.filter(record => ['error', 'invalid'].includes(record.status)).map(record => ({
     id: record.id, status: record.status, source: record.source, first: record.first, last: record.last,
     error: record.error || [...new Set([...(record.issues || []), ...(record.findings || []).flatMap(finding => finding.issues || [])])].join(' ') || 'Invalid output.',
     rawResponse: record.rawResponse || '', correctedResponse: record.correctedResponse || ''
   }));
   return { findings, issues, reviews: project.db ? storage.readReviews(project.db) : await readJson(path.join(project.root, 'findings', 'review.json'), {}) };
+}
+
+async function reorderPoints(project) {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const update = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const current = (await currentFindings(project)).findings.map(finding => finding.id);
+  if (!update || !Array.isArray(update.ids) || update.ids.length !== current.length ||
+      new Set(update.ids).size !== current.length || update.ids.some(id => !current.includes(id)))
+    throw new Error('Point order must contain every current ID once.');
+  await atomicWrite(path.join(project.root, 'findings', 'point-order.json'), `${JSON.stringify(update.ids, null, 2)}\n`);
+  console.log(JSON.stringify({ ids: update.ids }));
 }
 
 async function savedPoints(project) {
@@ -522,6 +538,7 @@ async function resetProject(project) {
   }
   await fs.rm(path.join(findings, 'excerpts'), { recursive: true, force: true });
   await fs.rm(path.join(findings, 'review.json'), { force: true });
+  await fs.rm(path.join(findings, 'point-order.json'), { force: true });
   await fs.rm(path.join(findings, 'technical-document.md'), { force: true });
 }
 
@@ -532,6 +549,7 @@ try {
   const project = await projectAt(projectArg);
   if (command === 'extract-file') await extractFile(project, sourceArg);
   else if (command === 'findings') console.log(JSON.stringify(await currentFindings(project)));
+  else if (command === 'point-order') await reorderPoints(project);
   else if (command === 'saved-points') console.log(JSON.stringify(await savedPoints(project)));
   else if (command === 'review') await reviewFinding(project);
   else if (command === 'modules') await manageModules(project);

@@ -2,6 +2,8 @@
 
 Status: implemented through R1–R3. The current app behavior is documented in [README](../README.md) and [Architecture](architecture.md); [receipts](review-receipts.md) record qualification.
 
+The next planned phase adds a [grounded planning chat](review-planning-chat.md) to Review.
+
 ## Goal and flow
 
 Extraction still saves source-backed findings and the model's original tags. Review is where the person defines the modules that shape the document. A completed extraction shows a green success notice and opens Review; a stopped or failed extraction keeps a warning notice. Parsing failures remain visible for correction before their findings can be placed.

@@ -2,6 +2,8 @@
 
 The [module-based Review redesign](review-redesign.md) was implemented through [R1–R3](review-implementation-stack.md); [receipts](review-receipts.md) record each gate.
 
+The next planned boundary is [Review planning chat](review-planning-chat.md), implemented in [R4–R5](review-planning-implementation-stack.md). Chat will discuss current source-backed points and propose module placements; accepted changes will still pass through the shell-owned review workflow.
+
 The executable contract is the set of `scripts/*.sh` commands. Express does not implement extraction or review itself; its routes call those commands and return their JSON or live console output. `scripts/engine.mjs` supplies the shared Node code behind the shell entry points, while `public/core.mjs` contains the pure excerpt, validation, and document functions. This keeps the workflow usable without a browser.
 
 | Stage | Owner | Output |

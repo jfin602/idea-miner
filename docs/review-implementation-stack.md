@@ -2,6 +2,8 @@
 
 Execute these stages in order using [Review redesign](review-redesign.md) as the product contract. Use [Review orchestrator](review-orchestrator.md) to run the stack. Each stage is a complete, independently checked boundary.
 
+R1–R3 are complete. The next work is [R4–R5 Review planning chat](review-planning-implementation-stack.md).
+
 ## R1 — Modules and review actions
 
 Add module create/list/update/reorder/delete through the shell workflow and GUI API, with stable IDs and project persistence. Extend reviews for module assignment and reversible Delete/Restore; preserve immutable extraction records, legacy projects, and citation validation. Make module deletion unassign its points and keep reset semantics from the spec. Add focused CLI and storage tests with temporary projects. Gate: reopen, rename, reset, delete, restore, and manual placement work without a model.

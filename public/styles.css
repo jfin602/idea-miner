@@ -102,14 +102,19 @@ label { font-size: 12px; font-weight: 650; }
 .review-grid-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 10px; }
 .review-grid-head h3 { margin-bottom: 0; }
 .review-grid-head label { width: min(100%, 220px); }
-.findings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.findings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; align-items: start; }
 .review-failures, .deleted-points, .duplicate-review { display: grid; gap: 10px; margin-top: 12px; }
 .finding { border: 1px solid var(--line); border-radius: 7px; background: #242424; padding: 14px; }
 .finding { min-width: 0; overflow-wrap: anywhere; }
 .finding.invalid { border-color: #88644f; }
 .finding-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 10px; }
 .finding-head strong { color: var(--green); font-size: 12px; }
-.finding textarea { min-height: 75px; }
+.finding textarea { display: block; resize: none; overflow: hidden; }
+.finding.dragging { opacity: .5; }
+.finding.drop-before { outline: 2px solid var(--blue); outline-offset: 2px; }
+.finding.drop-after { outline: 2px solid var(--green); outline-offset: 2px; }
+.point-drag-handle { margin-left: auto; cursor: grab; touch-action: none; }
+.point-drag-handle:active { cursor: grabbing; }
 .finding-fields { display: grid; gap: 8px; margin-top: 10px; }
 .finding-fields label { display: grid; gap: 5px; }
 .finding details { margin: 8px 0; font-size: 11px; }

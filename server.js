@@ -112,6 +112,7 @@ app.post('/api/projects/open-raw', route(async (request, response) => {
 app.get('/api/models', route(async (_request, response) => response.json(await call(script('models')))));
 app.get('/api/sources', route(async (request, response) => response.json({ sources: await call(script('sources'), [projectPath(request)]) })));
 app.get('/api/findings', route(async (request, response) => response.json(await call(script('findings'), [projectPath(request)]))));
+app.post('/api/point-order', route(async (request, response) => response.json(await call(script('point-order'), [projectPath(request)], request.body.order))));
 app.get('/api/saved-points', route(async (request, response) => response.json(await call(script('saved-points'), [projectPath(request)]))));
 app.post('/api/review', route(async (request, response) => response.json(await call(script('review'), [projectPath(request)], request.body.review))));
 app.get('/api/modules', route(async (request, response) => response.json(await call(script('modules'), ['list', projectPath(request)]))));

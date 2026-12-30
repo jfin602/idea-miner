@@ -4,6 +4,8 @@ Idea Miner extracts source-backed ideas from Markdown files, then helps a person
 
 The module-based Review flow is specified in [Review redesign](docs/review-redesign.md). Its [implementation stack](docs/review-implementation-stack.md) and [orchestrator](docs/review-orchestrator.md) record the build boundaries.
 
+The next planned phase adds a source-grounded Review chat for architecture questions and explicitly applied module sorting. See the [planning chat spec](docs/review-planning-chat.md), [R4–R5 stack](docs/review-planning-implementation-stack.md), and [orchestrator](docs/review-planning-orchestrator.md).
+
 ## Requirements and start
 
 - Node.js 24 or newer, Bash, `flock`, `jq`, and `curl` for the CLI.
@@ -48,6 +50,8 @@ The model request waits up to 20 minutes by default. Set `LM_STUDIO_TIMEOUT_MS` 
 
 `findings.sh` prints JSON with current findings, validation issues, saved reviews, and cited source lines. `saved-points.sh` prints JSON for every stored architecture point, including historical findings from earlier source versions or settings. It does not call the model or change reviews. To save a review, pass one JSON object to standard input:
 
+Current point order is saved separately in `findings/point-order.json`. To reorder through the CLI, pass `{"ids":["FINDING_ID",...]}` with every current finding ID exactly once to `scripts/point-order.sh <project-dir>`. New findings appear after saved IDs; reset clears the order.
+
 Modules have stable IDs and live in `findings/modules.json`, separate from extraction settings. Use `scripts/modules.sh list <project-dir>` to read them, or `create`, `update`, `reorder`, and `delete` with a JSON object on standard input. Create and update require `name` and `description`; update and delete require `id`; reorder requires `{"ids":["MODULE_ID",...]}` containing each current ID once. Deleting a module returns its points to pending and Unassigned. Reset retains modules.
 
 ```sh
@@ -60,7 +64,7 @@ For a project with modules, pass `"moduleId":"MODULE_ID"` with an approved revie
 
 With modules defined, `suggest.sh` asks the selected model for module placements and duplicate pairs based on current reviewed wording and tags. Its JSON includes a fingerprint for each suggestion and comparison coverage; no review changes until one suggestion is passed to `scripts/apply-suggestion.sh <project-dir>` on standard input. Applying a placement accepts the point into that module. Applying a duplicate pair only saves the link and disagreement note. Stale findings, changed reviews, deleted modules, and invalid duplicate links are rejected. For more than 40 points, the command compares batches and reports IDs with incomplete comparison coverage. Module-free projects keep the earlier category suggestion format. `document.sh` writes `findings/technical-document.md` from valid accepted points in module order, combining citations for approved duplicate groups. It refuses approved points without a current module or with invalid citations. Projects with no modules keep the existing tag-grouped document output.
 
-The Review screen shows responsive module cards and a three, two, or one-column grid of compact points. The default filter shows Unassigned points; each module has its own filter. Save changes wording and tags without changing placement. Add / Move accepts a valid point into a module; moving it to Unassigned returns it to pending. Delete asks for confirmation and removes the point from working Review; Restore brings it back to Unassigned. Citations open in a keyboard-accessible disclosure, and duplicate decisions have a separate area. Parsing failures appear above the grid, including replies with some partially parsed findings. A correction must pass the same citation and point-limit checks; the original reply remains stored. The CLI equivalent is:
+The Review screen shows responsive module cards and a three, two, or one-column grid of points with full-height statement fields. The default filter shows Unassigned points; each module has its own filter. Drag a point's Move button onto another card to reorder the visible grid, or focus it and press an arrow key. The change animates and persists across reopening; hidden points keep their relative positions. Save changes wording and tags without changing placement. Add / Move accepts a valid point into a module; moving it to Unassigned returns it to pending. Delete asks for confirmation and removes the point from working Review; Restore brings it back to Unassigned. Citations open in a keyboard-accessible disclosure, and duplicate decisions have a separate area. Parsing failures appear above the grid, including replies with some partially parsed findings. A correction must pass the same citation and point-limit checks; the original reply remains stored. The CLI equivalent is:
 
 ```sh
 printf '%s\n' '{"id":"EXCERPT_ID","response":"P|2|Architecture|Corrected point."}' | scripts/correct.sh /path/to/parent/my-project
@@ -79,6 +83,7 @@ my-project/
   findings/
     idea-miner.sqlite       # excerpts, normalized findings, and human reviews
     modules.json            # stable module definitions and order, when created
+    point-order.json        # current point order, when changed
     technical-document.md   # generated from approved findings
 ```
 

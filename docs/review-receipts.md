@@ -23,3 +23,11 @@ Changed: `scripts/engine.mjs`, `scripts/apply-suggestion.sh`, `public/core.mjs`,
 Checks: focused R3 tests and `npm test` passed (16 tests); script syntax, Pug render, and diff whitespace checks passed. Fake-model tests directly observed 41 current points, complete comparison of six batch pairs, a duplicate suggestion between points 40 and 41, incomplete-coverage IDs on a failed comparison, strict invalid-ID rejection, stale suggestion rejection, and no review mutation before Apply. Fixture documents followed module order, excluded pending points, kept both citations from an approved duplicate group, and rejected missing modules, duplicate cycles, cross-module duplicates, and invalid citations. In the browser, keyboard Apply accepted a placement but left a duplicate suggestion pending; the document preview showed the expected module sections and citations at narrow width without horizontal overflow.
 
 Risk and manual checks: A real model was not called. Review suggestion quality with the selected model on a separately authorized test project, especially on large sets where comparison calls grow with the number of batches. Check another browser engine and assistive technology if those environments matter.
+
+## Point grid refinement — PASS
+
+Changed: `scripts/point-order.sh`, `scripts/engine.mjs`, `server.js`, `public/app.mjs`, `public/styles.css`, `views/index.pug`, `test/modules.test.mjs`, `test/cli.test.mjs`, and `README.md`. The existing planning-chat documentation edits were included in the same commit at the owner's request.
+
+Checks: focused CLI tests and `npm test` passed (16 tests); JavaScript and shell syntax, Pug render, and diff whitespace checks passed. In a temporary browser fixture with a fake model endpoint, the source-range header was absent and statement fields showed their full content at wide, middle, and narrow widths. Mouse drag and arrow-key reorder persisted across reopening; a hidden module point kept its position, an unsaved edit survived a reorder, and a moving CSS transform was directly observed during the animation. No active user project or live model was used.
+
+Risk and manual checks: Touch drag, another browser engine, and assistive technology were not directly checked.

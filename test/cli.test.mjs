@@ -33,6 +33,7 @@ test('project reset preserves settings and raw files; delete removes the whole d
     await fs.mkdir(path.join(root, 'findings', 'excerpts'));
     await fs.writeFile(path.join(root, 'findings', 'excerpts', 'old.json'), '{}');
     await fs.writeFile(path.join(root, 'findings', 'review.json'), '{}');
+    await fs.writeFile(path.join(root, 'findings', 'point-order.json'), '["one-1"]');
     await fs.writeFile(path.join(root, 'findings', 'technical-document.md'), 'Old document');
     await command(['reset', root]);
     await command(['reset', root]);
@@ -41,7 +42,7 @@ test('project reset preserves settings and raw files; delete removes the whole d
     const cleared = new DatabaseSync(path.join(root, 'findings', 'idea-miner.sqlite'));
     for (const table of ['excerpts', 'findings', 'reviews']) assert.equal(cleared.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
     cleared.close();
-    for (const file of ['excerpts', 'review.json', 'technical-document.md']) await assert.rejects(fs.access(path.join(root, 'findings', file)));
+    for (const file of ['excerpts', 'review.json', 'point-order.json', 'technical-document.md']) await assert.rejects(fs.access(path.join(root, 'findings', file)));
     const blocker = spawn('bash', ['-c', 'exec 9>"$1"; flock -n 9; echo ready; read -r _', 'bash', path.join(root, 'findings', '.extraction.lock')], { stdio: ['pipe', 'pipe', 'pipe'] });
     await new Promise((resolve, reject) => { blocker.stdout.once('data', resolve); blocker.once('error', reject); });
     try {
@@ -503,6 +504,7 @@ test('legacy projects migrate saved excerpts and reviews once, without model cal
     assert.equal(legacyFailure.rawResponse, 'Unstructured reply.');
     await command('correct', [project], JSON.stringify({ id: legacyRecord.id, response: 'P|2|Storage|Use stable citations.' }));
     assert.equal(JSON.parse((await command('findings', [project])).stdout).issues.length, 0);
+    await command('point-order', [project], JSON.stringify({ ids: [finding.id] }));
     const legacyReview = await fs.readFile(path.join(project, 'findings', 'review.json'), 'utf8');
     const migrated = JSON.parse((await command('project', ['migrate', project])).stdout);
     assert.deepEqual({ migrated: migrated.migrated, excerpts: migrated.excerpts, findings: migrated.findings, reviews: migrated.reviews },
@@ -519,6 +521,7 @@ test('legacy projects migrate saved excerpts and reviews once, without model cal
     const after = JSON.parse((await command('findings', [project])).stdout);
     assert.equal(after.reviews[finding.id].statement, review.statement);
     assert.equal(after.reviews[finding.id].moduleId, moduleId);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(project, 'findings', 'point-order.json'), 'utf8')), [finding.id]);
     await command('extract', [project]);
     assert.equal(requests, 1);
     const document = JSON.parse((await command('document', [project])).stdout);

@@ -38,6 +38,14 @@ test('modules persist across reopen and reset; placement and delete are reversib
     const { findings } = JSON.parse(await command('findings', [project]));
     assert.equal(findings.length, 2);
     const [first, second] = findings;
+    const reorder = ids => command('point-order', [project], JSON.stringify({ ids }));
+    await assert.rejects(reorder([first.id, first.id]), /every current ID once/);
+    await assert.rejects(reorder([second.id]), /every current ID once/);
+    await assert.rejects(reorder([second.id, 'stale']), /every current ID once/);
+    assert.deepEqual(JSON.parse(await command('findings', [project])).findings.map(item => item.id), [first.id, second.id]);
+    await reorder([second.id, first.id]);
+    assert.deepEqual(JSON.parse(await command('findings', [project])).findings.map(item => item.id), [second.id, first.id]);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(project, 'findings', 'point-order.json'), 'utf8')), [second.id, first.id]);
     const module = async (action, update = {}) => JSON.parse(await command('modules', [action, project], JSON.stringify(update)));
     assert.deepEqual((await module('list')).modules, []);
     const created = (await module('create', { name: 'Core', description: 'Main architecture' })).modules[0];
@@ -72,6 +80,7 @@ test('modules persist across reopen and reset; placement and delete are reversib
     await command('project', ['reset', project]);
     assert.deepEqual((await module('list')).modules.map(item => item.id), [other.id]);
     assert.deepEqual(JSON.parse(await command('findings', [project])).reviews, {});
+    await assert.rejects(fs.access(path.join(project, 'findings', 'point-order.json')));
   } finally {
     if (server.listening) await new Promise(resolve => server.close(resolve));
     await fs.rm(parent, { recursive: true, force: true });

@@ -2,6 +2,8 @@
 
 Use this prompt when the user asks to build the planned Review redesign.
 
+R1–R3 are complete. For the follow-on chat work, use the [Review planning chat orchestrator](review-planning-orchestrator.md).
+
 ## Mission
 
 Implement [Review redesign](review-redesign.md) through R1, R2, and R3 in [Review implementation stack](review-implementation-stack.md). A request to run this orchestrator authorizes the whole stack; advance through passing stages without asking for the same authorization again. Work sequentially. Complete only the active stage before advancing. The shell workflow owns behavior; Express and the browser remain adapters.
