@@ -649,26 +649,32 @@ function labelledSelect(title, values, selected) {
 }
 async function suggestReview() {
   $('review-status').textContent = 'Asking the model…';
-  const { suggestions, crossBatchReviewNeeded } = await api('/api/suggest', { project: project.path });
+  let result;
+  try { result = await api('/api/suggest', { project: project.path }); }
+  catch (error) { $('review-status').textContent = 'Suggestion request failed.'; throw error; }
+  const { suggestions, coverage, crossBatchReviewNeeded } = result;
   const box = $('suggestions'); box.replaceChildren();
   for (const suggestion of suggestions) {
     const row = element('div', 'suggestion');
-    row.append(element('p', '', `${suggestion.id.slice(0, 10)}: ${suggestion.tags.join(', ')}${suggestion.duplicateOf ? ` · duplicate of ${suggestion.duplicateOf.slice(0, 10)}` : ''}${suggestion.conflictNote ? ` · ${suggestion.conflictNote}` : ''}`));
+    const source = findings.find(item => item.id === suggestion.id);
+    const target = findings.find(item => item.id === suggestion.duplicateOf);
+    const module = modules.find(item => item.id === suggestion.moduleId);
+    row.append(element('p', '', suggestion.type === 'placement' ?
+      `Place “${reviews[source?.id]?.statement || source?.statement || 'stale finding'}” in ${module?.name || 'stale module'}.` : suggestion.type === 'duplicate' ?
+      `Compare “${reviews[source?.id]?.statement || source?.statement || 'stale finding'}” with “${reviews[target?.id]?.statement || target?.statement || 'stale finding'}”.${suggestion.conflictNote ? ` Disagreement: ${suggestion.conflictNote}` : ''}` :
+      `${suggestion.id.slice(0, 10)}: ${suggestion.tags.join(', ')}${suggestion.duplicateOf ? ` · duplicate of ${suggestion.duplicateOf.slice(0, 10)}` : ''}${suggestion.conflictNote ? ` · ${suggestion.conflictNote}` : ''}`));
     const apply = element('button', '', 'Apply suggestion');
     apply.addEventListener('click', () => run(async () => {
-      const finding = findings.find(item => item.id === suggestion.id);
-      const review = reviews[finding.id] || {};
-      const result = await api('/api/review', { project: project.path, review: {
-        id: finding.id, statement: review.statement || finding.statement, tags: suggestion.tags.join(', '), kind: review.kind || finding.kind,
-        status: review.status || 'pending', duplicateOf: suggestion.duplicateOf || '', conflictNote: suggestion.conflictNote || ''
-      } });
-      reviews[finding.id] = result.review;
-      row.remove(); renderFindings();
+      if (suggestion.type) await api('/api/suggestions/apply', { project: project.path, suggestion });
+      else await api('/api/review', { project: project.path, review: { ...reviewPayload(source), tags: suggestion.tags.join(', '), duplicateOf: suggestion.duplicateOf || '', conflictNote: suggestion.conflictNote || '' } });
+      row.remove(); await loadFindings(suggestion.id);
+      notice(suggestion.type === 'placement' ? 'Placement applied and point accepted.' : 'Suggestion applied for review.', 'success');
     }));
     row.append(apply); box.append(row);
   }
   box.hidden = !suggestions.length;
-  $('review-status').textContent = `${suggestions.length} suggestions ready for review.${crossBatchReviewNeeded ? ' Compare findings across batches manually.' : ''}`;
+  $('review-status').textContent = coverage ? `${suggestions.length} suggestions ready for review. Compared ${coverage.comparedBatches} of ${coverage.totalBatches} batches.${coverage.uncoveredFindingIds.length ? ` ${coverage.uncoveredFindingIds.length} findings have incomplete comparison coverage.` : ''}` :
+    `${suggestions.length} suggestions ready for review.${crossBatchReviewNeeded ? ' Compare findings across batches manually.' : ''}`;
 }
 async function buildDocument() {
   const result = await api('/api/document', { project: project.path });

@@ -1,6 +1,6 @@
 # Architecture
 
-The [module-based Review redesign](review-redesign.md) is planned, with a [short implementation stack](review-implementation-stack.md) and [orchestrator](review-orchestrator.md). This page describes the current implementation until those stages pass their gates.
+The [module-based Review redesign](review-redesign.md) was implemented through [R1–R3](review-implementation-stack.md); [receipts](review-receipts.md) record each gate.
 
 The executable contract is the set of `scripts/*.sh` commands. Express does not implement extraction or review itself; its routes call those commands and return their JSON or live console output. `scripts/engine.mjs` supplies the shared Node code behind the shell entry points, while `public/core.mjs` contains the pure excerpt, validation, and document functions. This keeps the workflow usable without a browser.
 
@@ -11,7 +11,7 @@ The executable contract is the set of `scripts/*.sh` commands. Express does not 
 | Excerpt planner | `public/core.mjs` | Line-bounded ranges with preceding context lines clearly marked |
 | Prompt and model runner | `default-prompt.txt`, `models.sh`, `extract.sh`, `engine.mjs` | Selected LM Studio model response per excerpt |
 | Result validator | `public/core.mjs` | Structured findings and citation issues |
-| Review | `findings.sh`, `review.sh`, `suggest.sh` | Separate human decisions and optional model suggestions |
+| Review | `findings.sh`, `review.sh`, `modules.sh`, `suggest.sh`, `apply-suggestion.sh` | Separate human decisions, module definitions, and optional model suggestions |
 | Pool compiler | `document.sh`, `public/core.mjs` | Markdown technical document from reviewed findings |
 | GUI | `server.js`, Pug, browser JavaScript | Project selection, settings, progress, review controls, and saved-point cards |
 
@@ -29,7 +29,7 @@ The CLI scripts remain the workflow owner; Express continues to call them. `idea
 
 Extraction sends one model request per planned excerpt. The CLI prints an excerpt header before its model response and a save or reuse marker afterward. The GUI receives file start/complete and excerpt plan/start/split/complete events for its three bars: files, excerpts, and saved points. Model processing/generating events follow the first streamed text boundary. Periodic live speed events estimate tokens from text length; the final average uses reported completion tokens over total request time when usage is available. Streaming model responses can appear before the excerpt finishes; a nonstreaming endpoint still returns its reply when the request completes.
 
-`saved-points.sh` reads all stored findings for the project's active storage format. The GUI presents one card per point, including historical findings that current extraction filters exclude. Cards show reviewed wording when available, citations, review status, and stable IDs; they do not mutate records.
+`saved-points.sh` reads all stored findings for the project's active storage format. The GUI presents one card per point, including historical findings that current extraction filters exclude. Cards show reviewed wording when available, citations, review status, and stable IDs; they do not mutate records. The working Review page filters active points by module, keeps deleted points available for restore, and puts duplicate decisions outside the compact point grid.
 
 - Excerpts and their findings commit in one transaction. Each review commits atomically. Primary keys support ID reads; indexes support current-settings excerpt reads and ordered findings per excerpt.
 - Saved raw responses are revalidated on reads with the current citation rules. The existing resume and current-source/current-settings filters still apply.
@@ -44,12 +44,12 @@ Use temporary project fixtures to verify creation, extraction, resume, invalid o
 - The model sees only the current numbered excerpt plus a few preceding context lines; citations must fall inside the assigned range.
 - A citation must name the actual `raw/...md` source path. Speaker labels follow exact `## User`, `## Assistant`, `## System`, `## Developer`, and `## Tool` headings; other text is labeled `Source`.
 - Shape, path, line, speaker, and point-limit checks are automatic. Semantic support and conflicts need human review.
-- The model's kind is preserved as `decision`, `proposal`, or `general idea` until a reviewer changes it. A suggested duplicate or category requires an explicit Apply action.
+- The model's kind is preserved as `decision`, `proposal`, or `general idea` until a reviewer changes it. Module and duplicate suggestions require explicit Apply. The apply command checks a fingerprint of the relevant reviewed findings and module definitions before writing the separate review record; duplicate application alone leaves approval unchanged.
 - Local source text and model output are treated as data. The app binds to loopback, and model selection is checked against LM Studio's returned list before extraction.
 
 ## Configurable and future boundaries
 
-The focus paragraph, prompt template, selected model, excerpt size, and point limit are stored per project. Reasoning limits are set in LM Studio's model settings. The model response reports actual token usage when LM Studio supplies it. Older project files may contain a `reasoningTokens` key; it is ignored and removed the next time settings are saved. Excerpts saved under the old Medium or High setting remain in history but are not reused under the simplified settings identity. LM Studio, direct Markdown input, and the current speaker headings are initial choices. A future source adapter can normalize LM Studio conversation JSON or Pi transcripts into Markdown before the same excerpt pipeline runs. Cross-batch grouping currently needs human comparison when more than 40 findings are present.
+The focus paragraph, prompt template, selected model, excerpt size, and point limit are stored per project. Reasoning limits are set in LM Studio's model settings. The model response reports actual token usage when LM Studio supplies it. Older project files may contain a `reasoningTokens` key; it is ignored and removed the next time settings are saved. Excerpts saved under the old Medium or High setting remain in history but are not reused under the simplified settings identity. LM Studio, direct Markdown input, and the current speaker headings are initial choices. A future source adapter can normalize LM Studio conversation JSON or Pi transcripts into Markdown before the same excerpt pipeline runs. Module suggestions compare every pair of batches when more than 40 findings are present and report incomplete coverage if a comparison fails.
 
 ## Compact extraction output
 

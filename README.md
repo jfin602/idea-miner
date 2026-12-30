@@ -2,7 +2,7 @@
 
 Idea Miner extracts source-backed ideas from Markdown files, then helps a person validate, categorize, and merge them into a technical document. **The shell scripts own the workflow.** Express and Pug provide a local GUI over those same commands. The dark interface follows Kisrig's `checklist.html` design.
 
-The planned module-based Review redesign is specified in [Review redesign](docs/review-redesign.md). Its [implementation stack](docs/review-implementation-stack.md) and [orchestrator](docs/review-orchestrator.md) are build instructions; the workflow below describes the current app.
+The module-based Review flow is specified in [Review redesign](docs/review-redesign.md). Its [implementation stack](docs/review-implementation-stack.md) and [orchestrator](docs/review-orchestrator.md) record the build boundaries.
 
 ## Requirements and start
 
@@ -58,7 +58,7 @@ scripts/document.sh /path/to/parent/my-project
 
 For a project with modules, pass `"moduleId":"MODULE_ID"` with an approved review. A review with `"status":"rejected"` deletes a point from working Review; restoring it uses `"status":"pending","moduleId":""`. The extracted finding and citations remain saved. Existing projects without modules can still approve findings without a module.
 
-`suggest.sh` asks the selected model for category, duplicate, and disagreement suggestions; it does not apply them. `document.sh` writes `findings/technical-document.md` from approved findings only and prints its path and text as JSON. Invalid citations cannot be approved.
+With modules defined, `suggest.sh` asks the selected model for module placements and duplicate pairs based on current reviewed wording and tags. Its JSON includes a fingerprint for each suggestion and comparison coverage; no review changes until one suggestion is passed to `scripts/apply-suggestion.sh <project-dir>` on standard input. Applying a placement accepts the point into that module. Applying a duplicate pair only saves the link and disagreement note. Stale findings, changed reviews, deleted modules, and invalid duplicate links are rejected. For more than 40 points, the command compares batches and reports IDs with incomplete comparison coverage. Module-free projects keep the earlier category suggestion format. `document.sh` writes `findings/technical-document.md` from valid accepted points in module order, combining citations for approved duplicate groups. It refuses approved points without a current module or with invalid citations. Projects with no modules keep the existing tag-grouped document output.
 
 The Review screen shows responsive module cards and a three, two, or one-column grid of compact points. The default filter shows Unassigned points; each module has its own filter. Save changes wording and tags without changing placement. Add / Move accepts a valid point into a module; moving it to Unassigned returns it to pending. Delete asks for confirmation and removes the point from working Review; Restore brings it back to Unassigned. Citations open in a keyboard-accessible disclosure, and duplicate decisions have a separate area. Parsing failures appear above the grid, including replies with some partially parsed findings. A correction must pass the same citation and point-limit checks; the original reply remains stored. The CLI equivalent is:
 
@@ -78,12 +78,13 @@ my-project/
   raw/                      # Markdown sources, including nested folders
   findings/
     idea-miner.sqlite       # excerpts, normalized findings, and human reviews
+    modules.json            # stable module definitions and order, when created
     technical-document.md   # generated from approved findings
 ```
 
 The database stores source and settings hashes, line boundaries, raw model responses, optional manual corrections, status, errors, and settings snapshots for each excerpt. Each normalized finding is stored as JSON under its stable ID; human reviews have separate rows. Changed sources or settings make old records ineligible for reuse; they remain in the database.
 
-Structural checks verify citation path, assigned line range, speaker label, required fields, and the point limit. They cannot prove a claim's meaning follows from the cited lines. The reviewer should read those lines before approval. Grouping suggestions compare batches of up to 40 findings, so cross-batch duplicates need manual review.
+Structural checks verify citation path, assigned line range, speaker label, required fields, and the point limit. They cannot prove a claim's meaning follows from the cited lines. The reviewer should read those lines before approval. Model suggestions are advisory, even when the comparison coverage is complete.
 
 See [Architecture](docs/architecture.md) for component and provenance boundaries.
 

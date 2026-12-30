@@ -1,6 +1,6 @@
 # Module-based Review redesign
 
-Status: planned. The current app behavior is documented in [README](../README.md) and [Architecture](architecture.md).
+Status: implemented through R1–R3. The current app behavior is documented in [README](../README.md) and [Architecture](architecture.md); [receipts](review-receipts.md) record qualification.
 
 ## Goal and flow
 

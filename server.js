@@ -118,6 +118,7 @@ app.get('/api/modules', route(async (request, response) => response.json(await c
 app.post('/api/modules/:action', route(async (request, response) => response.json(await call(script('modules'), [request.params.action, projectPath(request)], request.body.update))));
 app.post('/api/correct', route(async (request, response) => response.json(await call(script('correct'), [projectPath(request)], request.body.correction))));
 app.post('/api/suggest', route(async (request, response) => response.json(await call(script('suggest'), [projectPath(request)], undefined, 60 * 60 * 1000))));
+app.post('/api/suggestions/apply', route(async (request, response) => response.json(await call(script('apply-suggestion'), [projectPath(request)], request.body.suggestion))));
 app.post('/api/document', route(async (request, response) => response.json(await call(script('document'), [projectPath(request)]))));
 
 app.post('/api/extract', route(async (request, response) => {

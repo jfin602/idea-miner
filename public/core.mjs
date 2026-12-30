@@ -111,7 +111,28 @@ export function validateResponse(raw, sourcePath, first, last, speakers, maxPoin
   return { findings, issues };
 }
 
-export function compileDocument(name, findings, reviews) {
+export function compileDocument(name, findings, reviews, modules = []) {
+  if (modules.length) {
+    const current = new Map(findings.map(finding => [finding.id, finding]));
+    const moduleIds = new Set(modules.map(module => module.id));
+    for (const finding of findings) {
+      const review = reviews[finding.id];
+      if (review?.status !== 'approved') continue;
+      if (finding.issues.length) throw new Error(`Approved point ${finding.id} has invalid citations.`);
+      if (!review.moduleId || !moduleIds.has(review.moduleId)) throw new Error(`Approved point ${finding.id} needs a current module.`);
+      const seen = new Set([finding.id]);
+      let parent = finding.id;
+      while (reviews[parent]?.duplicateOf) {
+        const target = reviews[parent].duplicateOf;
+        if (seen.has(target)) throw new Error(`Duplicate cycle at ${finding.id}.`);
+        seen.add(target);
+        const targetFinding = current.get(target);
+        if (!targetFinding || targetFinding.issues.length || reviews[target]?.status !== 'approved') throw new Error(`Duplicate target for ${finding.id} is not a current approved point.`);
+        if (reviews[target].moduleId !== review.moduleId) throw new Error(`Duplicate point ${finding.id} must use its canonical module.`);
+        parent = target;
+      }
+    }
+  }
   const approved = findings.filter(finding => reviews[finding.id]?.status === 'approved' && !finding.issues.length);
   const byId = new Map(approved.map(finding => [finding.id, finding]));
   const groups = new Map();
@@ -129,16 +150,17 @@ export function compileDocument(name, findings, reviews) {
     group.citations.push(...finding.citations);
     if (review.conflictNote?.trim()) group.notes.push(review.conflictNote.trim());
   }
-  const byTag = new Map();
+  const byTag = new Map(modules.map(module => [module.id, []]));
   for (const group of groups.values()) {
     const review = reviews[group.primary.id];
-    const tag = review.tags?.split(',').map(value => value.trim()).find(Boolean) || group.primary.tags[0] || 'Other';
+    const tag = modules.length ? review.moduleId : review.tags?.split(',').map(value => value.trim()).find(Boolean) || group.primary.tags[0] || 'Other';
     if (!byTag.has(tag)) byTag.set(tag, []);
     byTag.get(tag).push(group);
   }
   const lines = [`# ${name} — reviewed technical insights`, '', `Approved findings: ${approved.length}. Merged points: ${groups.size}.`, ''];
   for (const [tag, items] of byTag) {
-    lines.push(`## ${tag}`, '');
+    if (modules.length && !items.length) continue;
+    lines.push(`## ${modules.length ? modules.find(module => module.id === tag).name : tag}`, '');
     for (const group of items) {
       const review = reviews[group.primary.id];
       lines.push(`- **${review.kind || group.primary.kind}:** ${review.statement?.trim() || group.primary.statement}`);

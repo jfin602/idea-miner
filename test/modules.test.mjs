@@ -52,7 +52,8 @@ test('modules persist across reopen and reset; placement and delete are reversib
     const review = (finding, changes = {}) => ({ id: finding.id, statement: finding.statement, tags: finding.tags.join(', '), kind: finding.kind, status: 'pending', duplicateOf: '', conflictNote: '', ...changes });
     await assert.rejects(command('review', [project], JSON.stringify(review(first, { status: 'approved', moduleId: 'stale' }))), /Module ID is stale/);
     await command('review', [project], JSON.stringify(review(first, { statement: 'Reviewed first.', status: 'approved', moduleId: created.id })));
-    await command('review', [project], JSON.stringify(review(second, { status: 'approved', moduleId: other.id, duplicateOf: first.id })));
+    await assert.rejects(command('review', [project], JSON.stringify(review(second, { status: 'approved', moduleId: other.id, duplicateOf: first.id }))), /canonical point/);
+    await command('review', [project], JSON.stringify(review(second, { status: 'approved', moduleId: created.id, duplicateOf: first.id })));
     await assert.rejects(command('review', [project], JSON.stringify(review(first, { status: 'rejected' }))), /Redirect duplicate links/);
     await assert.rejects(command('review', [project], JSON.stringify(review(first, { status: 'approved', moduleId: created.id, duplicateOf: second.id }))), /cycle/);
     await command('review', [project], JSON.stringify(review(second, { status: 'rejected' })));

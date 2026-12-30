@@ -15,3 +15,11 @@ Changed: `public/app.mjs`, `public/styles.css`, `views/index.pug`, and `README.m
 Checks: script syntax, Pug render, `npm test` (14 tests), and direct browser checks against a temporary fixture project and fake model endpoint. Observed three columns at 1280px, two at 850px, and one at 390px, with no horizontal overflow or clipped cards. Keyboard Enter opened a citation disclosure and module editor; changing filters retained unsaved point text. Save, Add / Move, Delete, and Restore worked in the fixture. A resumed extraction showed a green completion notice, opened Review, and retained the original six current findings and two assignments.
 
 Risk: Visual checks used the in-app browser at three widths; other browser engines and assistive technologies were not checked. The existing model suggestion flow is replaced in R3.
+
+## R3 — PASS
+
+Changed: `scripts/engine.mjs`, `scripts/apply-suggestion.sh`, `public/core.mjs`, `public/app.mjs`, `server.js`, `views/index.pug`, `test/review-r3.test.mjs`, `test/modules.test.mjs`, `README.md`, `docs/architecture.md`, and `docs/review-redesign.md`.
+
+Checks: focused R3 tests and `npm test` passed (16 tests); script syntax, Pug render, and diff whitespace checks passed. Fake-model tests directly observed 41 current points, complete comparison of six batch pairs, a duplicate suggestion between points 40 and 41, incomplete-coverage IDs on a failed comparison, strict invalid-ID rejection, stale suggestion rejection, and no review mutation before Apply. Fixture documents followed module order, excluded pending points, kept both citations from an approved duplicate group, and rejected missing modules, duplicate cycles, cross-module duplicates, and invalid citations. In the browser, keyboard Apply accepted a placement but left a duplicate suggestion pending; the document preview showed the expected module sections and citations at narrow width without horizontal overflow.
+
+Risk and manual checks: A real model was not called. Review suggestion quality with the selected model on a separately authorized test project, especially on large sets where comparison calls grow with the number of batches. Check another browser engine and assistive technology if those environments matter.
