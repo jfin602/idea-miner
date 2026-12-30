@@ -2,6 +2,8 @@
 
 Idea Miner extracts source-backed ideas from Markdown files, then helps a person validate, categorize, and merge them into a technical document. **The shell scripts own the workflow.** Express and Pug provide a local GUI over those same commands. The dark interface follows Kisrig's `checklist.html` design.
 
+The planned module-based Review redesign is specified in [Review redesign](docs/review-redesign.md). Its [implementation stack](docs/review-implementation-stack.md) and [orchestrator](docs/review-orchestrator.md) are build instructions; the workflow below describes the current app.
+
 ## Requirements and start
 
 - Node.js 24 or newer, Bash, `flock`, `jq`, and `curl` for the CLI.
@@ -46,11 +48,15 @@ The model request waits up to 20 minutes by default. Set `LM_STUDIO_TIMEOUT_MS` 
 
 `findings.sh` prints JSON with current findings, validation issues, saved reviews, and cited source lines. `saved-points.sh` prints JSON for every stored architecture point, including historical findings from earlier source versions or settings. It does not call the model or change reviews. To save a review, pass one JSON object to standard input:
 
+Modules have stable IDs and live in `findings/modules.json`, separate from extraction settings. Use `scripts/modules.sh list <project-dir>` to read them, or `create`, `update`, `reorder`, and `delete` with a JSON object on standard input. Create and update require `name` and `description`; update and delete require `id`; reorder requires `{"ids":["MODULE_ID",...]}` containing each current ID once. Deleting a module returns its points to pending and Unassigned. Reset retains modules.
+
 ```sh
 printf '%s\n' '{"id":"FINDING_ID","statement":"Reviewed text","tags":"Architecture, Provenance","kind":"proposal","status":"approved","duplicateOf":"","conflictNote":""}' | scripts/review.sh /path/to/parent/my-project
 scripts/suggest.sh /path/to/parent/my-project
 scripts/document.sh /path/to/parent/my-project
 ```
+
+For a project with modules, pass `"moduleId":"MODULE_ID"` with an approved review. A review with `"status":"rejected"` deletes a point from working Review; restoring it uses `"status":"pending","moduleId":""`. The extracted finding and citations remain saved. Existing projects without modules can still approve findings without a module.
 
 `suggest.sh` asks the selected model for category, duplicate, and disagreement suggestions; it does not apply them. `document.sh` writes `findings/technical-document.md` from approved findings only and prints its path and text as JSON. Invalid citations cannot be approved.
 

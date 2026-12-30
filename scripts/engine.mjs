@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { sourceLines, speakersFor, planExcerpts, numberedExcerpt, parseModelJson, validateResponse, compileDocument } from '../public/core.mjs';
 import * as storage from './storage.mjs';
 
@@ -35,6 +35,44 @@ async function atomicWrite(file, text) {
 async function readJson(file, fallback = null) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
+}
+
+const moduleFile = project => path.join(project.root, 'findings', 'modules.json');
+async function modulesFor(project) {
+  const modules = await readJson(moduleFile(project), []);
+  if (!Array.isArray(modules) || modules.some(item => typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.description !== 'string')) throw new Error('Invalid module records.');
+  return modules;
+}
+async function saveReviews(project, reviews) {
+  if (project.db) storage.replaceReviews(project.db, reviews);
+  else await atomicWrite(path.join(project.root, 'findings', 'review.json'), `${JSON.stringify(reviews, null, 2)}\n`);
+}
+
+async function manageModules(project) {
+  const action = sourceArg;
+  const modules = await modulesFor(project);
+  if (action === 'list') { console.log(JSON.stringify({ modules })); return; }
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const update = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!update || typeof update !== 'object') throw new Error('Invalid module update.');
+  const index = modules.findIndex(item => item.id === update.id);
+  if (action === 'create' || action === 'update') {
+    if (typeof update.name !== 'string' || !update.name.trim() || typeof update.description !== 'string' || !update.description.trim()) throw new Error('Module name and description are required.');
+    if (action === 'create') modules.push({ id: randomUUID(), name: update.name.trim(), description: update.description.trim() });
+    else { if (index < 0) throw new Error('Module ID is stale.'); modules[index] = { ...modules[index], name: update.name.trim(), description: update.description.trim() }; }
+  } else if (action === 'reorder') {
+    if (!Array.isArray(update.ids) || update.ids.length !== modules.length || new Set(update.ids).size !== modules.length || update.ids.some(id => !modules.some(item => item.id === id))) throw new Error('Module order must contain every current ID once.');
+    modules.sort((a, b) => update.ids.indexOf(a.id) - update.ids.indexOf(b.id));
+  } else if (action === 'delete') {
+    if (index < 0) throw new Error('Module ID is stale.');
+    modules.splice(index, 1);
+    const reviews = project.db ? storage.readReviews(project.db) : await readJson(path.join(project.root, 'findings', 'review.json'), {});
+    for (const review of Object.values(reviews)) if (review.moduleId === update.id) { review.moduleId = ''; review.status = 'pending'; }
+    await saveReviews(project, reviews);
+  } else throw new Error('Unknown module action.');
+  await atomicWrite(moduleFile(project), `${JSON.stringify(modules, null, 2)}\n`);
+  console.log(JSON.stringify({ modules }));
 }
 
 async function* markdownFiles(directory, prefix = 'raw') {
@@ -326,9 +364,25 @@ async function reviewFinding(project) {
   if (!finding) throw new Error('Finding is not in the current extraction.');
   if (!['pending', 'approved', 'rejected'].includes(update.status) || typeof update.statement !== 'string' || !update.statement.trim() || typeof update.tags !== 'string' || !update.tags.trim() ||
       !['decision', 'proposal', 'general idea'].includes(update.kind) || typeof update.conflictNote !== 'string' || typeof update.duplicateOf !== 'string') throw new Error('Invalid review fields.');
+  const modules = await modulesFor(project);
+  const moduleId = update.moduleId ?? reviews[update.id]?.moduleId ?? '';
+  if (typeof moduleId !== 'string' || (moduleId && !modules.some(item => item.id === moduleId))) throw new Error('Module ID is stale.');
   if (update.status === 'approved' && finding.issues.length) throw new Error('Invalid citations must be fixed by re-extraction before approval.');
-  if (update.duplicateOf && (update.duplicateOf === update.id || !findings.some(item => item.id === update.duplicateOf && !item.issues.length))) throw new Error('Duplicate target is not a valid finding.');
-  reviews[update.id] = { status: update.status, statement: update.statement.trim(), tags: update.tags.trim(), kind: update.kind, duplicateOf: update.duplicateOf, conflictNote: update.conflictNote.trim() };
+  if (modules.length && update.status === 'approved' && !moduleId) throw new Error('Assign a module before approval.');
+  if (modules.length && update.status === 'pending' && moduleId) throw new Error('Pending findings must be unassigned.');
+  if (update.status === 'rejected' && Object.entries(reviews).some(([id, review]) => id !== update.id && review.status !== 'rejected' && review.duplicateOf === update.id)) throw new Error('Redirect duplicate links before deleting their target.');
+  if (update.duplicateOf && update.status !== 'rejected') {
+    const target = findings.find(item => item.id === update.duplicateOf);
+    if (!target || target.id === update.id || target.issues.length || reviews[target.id]?.status === 'rejected') throw new Error('Duplicate target is not a valid finding.');
+    const seen = new Set([update.id]);
+    let next = update.duplicateOf;
+    while (next) {
+      if (seen.has(next)) throw new Error('Duplicate links cannot form a cycle.');
+      seen.add(next);
+      next = reviews[next]?.duplicateOf;
+    }
+  }
+  reviews[update.id] = { status: update.status, statement: update.statement.trim(), tags: update.tags.trim(), kind: update.kind, duplicateOf: update.status === 'rejected' ? '' : update.duplicateOf, conflictNote: update.conflictNote.trim(), moduleId: update.status === 'rejected' ? '' : moduleId };
   if (project.db) storage.saveReview(project.db, update.id, reviews[update.id]);
   else await atomicWrite(path.join(project.root, 'findings', 'review.json'), `${JSON.stringify(reviews, null, 2)}\n`);
   console.log(JSON.stringify({ id: update.id, review: reviews[update.id] }));
@@ -401,6 +455,7 @@ try {
   else if (command === 'findings') console.log(JSON.stringify(await currentFindings(project)));
   else if (command === 'saved-points') console.log(JSON.stringify(await savedPoints(project)));
   else if (command === 'review') await reviewFinding(project);
+  else if (command === 'modules') await manageModules(project);
   else if (command === 'correct') await correctResponse(project);
   else if (command === 'suggest') await suggest(project);
   else if (command === 'document') await document(project);

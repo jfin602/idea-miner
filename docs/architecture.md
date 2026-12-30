@@ -1,5 +1,7 @@
 # Architecture
 
+The [module-based Review redesign](review-redesign.md) is planned, with a [short implementation stack](review-implementation-stack.md) and [orchestrator](review-orchestrator.md). This page describes the current implementation until those stages pass their gates.
+
 The executable contract is the set of `scripts/*.sh` commands. Express does not implement extraction or review itself; its routes call those commands and return their JSON or live console output. `scripts/engine.mjs` supplies the shared Node code behind the shell entry points, while `public/core.mjs` contains the pure excerpt, validation, and document functions. This keeps the workflow usable without a browser.
 
 | Stage | Owner | Output |
@@ -18,6 +20,8 @@ The executable contract is the set of `scripts/*.sh` commands. Express does not 
 `idea-miner.json` holds a project ID and extraction settings. New projects use `findings/idea-miner.sqlite`. Each excerpt row holds a source-relative path, source SHA-256, settings hash, assigned and context line boundaries, status, error, raw response, optional corrected response, validation issues, and settings snapshot. Each complete normalized finding is a JSON document keyed by stable finding ID and excerpt ID, with a rank for ordering. The excerpt ID depends on source path and hash, settings hash, and range. A completed result is reused only when all still match. Failed requests are retried on the next run; malformed replies remain saved as failures until manually corrected. Size-related rejections save a `split` record and proceed through smaller child ranges. Each completed child is independently resumable.
 
 The separate `reviews` table stores human text, tags, kind, approval, duplicate target, and disagreement note by finding ID. Revalidating an excerpt cannot overwrite these reviews. `document.sh` compiles approved, structurally valid findings, merges marked duplicates while retaining their citations, and keeps disagreement notes visible. It does not invent connecting prose.
+
+Module definitions are stored in `findings/modules.json`, outside extraction settings, and referenced by stable ID in the separate review record. Module names and order never change extraction hashes. Deleting a module clears its review assignments and returns affected points to pending; reset keeps definitions and clears reviews.
 
 ## SQLite storage and migration
 

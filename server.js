@@ -114,6 +114,8 @@ app.get('/api/sources', route(async (request, response) => response.json({ sourc
 app.get('/api/findings', route(async (request, response) => response.json(await call(script('findings'), [projectPath(request)]))));
 app.get('/api/saved-points', route(async (request, response) => response.json(await call(script('saved-points'), [projectPath(request)]))));
 app.post('/api/review', route(async (request, response) => response.json(await call(script('review'), [projectPath(request)], request.body.review))));
+app.get('/api/modules', route(async (request, response) => response.json(await call(script('modules'), ['list', projectPath(request)]))));
+app.post('/api/modules/:action', route(async (request, response) => response.json(await call(script('modules'), [request.params.action, projectPath(request)], request.body.update))));
 app.post('/api/correct', route(async (request, response) => response.json(await call(script('correct'), [projectPath(request)], request.body.correction))));
 app.post('/api/suggest', route(async (request, response) => response.json(await call(script('suggest'), [projectPath(request)], undefined, 60 * 60 * 1000))));
 app.post('/api/document', route(async (request, response) => response.json(await call(script('document'), [projectPath(request)]))));
@@ -145,4 +147,11 @@ app.post('/api/extract', route(async (request, response) => {
   });
 }));
 
-app.listen(port, '127.0.0.1', () => console.log(`Idea Miner is running at http://127.0.0.1:${port}`));
+app.listen(port, '127.0.0.1', error => {
+  if (error) {
+    console.error(`Idea Miner could not start: ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Idea Miner is running at http://127.0.0.1:${port}`);
+});

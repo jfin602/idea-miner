@@ -490,7 +490,8 @@ test('legacy projects migrate saved excerpts and reviews once, without model cal
     const before = JSON.parse((await command('findings', [project])).stdout);
     const finding = before.findings[0];
     assert.ok(finding.id);
-    const review = { id: finding.id, statement: 'Reviewed stable citations.', tags: 'Storage, Source', kind: 'decision', status: 'approved', duplicateOf: '', conflictNote: 'Keep line numbers.' };
+    const moduleId = JSON.parse((await command('modules', ['create', project], JSON.stringify({ name: 'Storage', description: 'Persistence decisions' }))).stdout).modules[0].id;
+    const review = { id: finding.id, statement: 'Reviewed stable citations.', tags: 'Storage, Source', kind: 'decision', status: 'approved', duplicateOf: '', conflictNote: 'Keep line numbers.', moduleId };
     await command('review', [project], JSON.stringify(review));
     assert.equal(JSON.parse((await command('saved-points', [project])).stdout).storage, 'legacy');
     const legacyNames = await fs.readdir(path.join(project, 'findings', 'excerpts'));
@@ -517,6 +518,7 @@ test('legacy projects migrate saved excerpts and reviews once, without model cal
     await fs.writeFile(path.join(project, 'findings', 'review.json'), '{}\n');
     const after = JSON.parse((await command('findings', [project])).stdout);
     assert.equal(after.reviews[finding.id].statement, review.statement);
+    assert.equal(after.reviews[finding.id].moduleId, moduleId);
     await command('extract', [project]);
     assert.equal(requests, 1);
     const document = JSON.parse((await command('document', [project])).stdout);

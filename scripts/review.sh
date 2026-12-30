@@ -4,5 +4,5 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 project=$(realpath -- "$1")
 exec 8>"$project/findings/.migration.lock"
-flock -s 8
+flock -x 8
 node "$script_dir/engine.mjs" review "$project"

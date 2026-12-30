@@ -90,6 +90,13 @@ export function readReviews(db) { return Object.fromEntries(db.prepare('SELECT f
 export function saveReview(db, id, review) {
   transaction(db, () => db.prepare('INSERT OR REPLACE INTO reviews(finding_id, data_json) VALUES (?, ?)').run(id, JSON.stringify(review)));
 }
+export function replaceReviews(db, reviews) {
+  transaction(db, () => {
+    db.exec('DELETE FROM reviews');
+    const insert = db.prepare('INSERT INTO reviews(finding_id, data_json) VALUES (?, ?)');
+    for (const [id, review] of Object.entries(reviews)) insert.run(id, JSON.stringify(review));
+  });
+}
 export function clearDatabase(db) {
   transaction(db, () => {
     db.exec('DELETE FROM reviews; DELETE FROM findings; DELETE FROM excerpts;');
