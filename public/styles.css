@@ -25,6 +25,7 @@ p { color: var(--muted); line-height: 1.5; }
 .danger { color: #f0aaa6; border-color: #975452; }
 .danger:hover:not(:disabled) { color: #ffd2cf; background: #4a2929; border-color: #d47773; }
 .notice { border: 1px solid #88644f; background: #342a23; color: #f0c2a7; border-radius: 6px; padding: 10px 12px; margin: 0 0 14px; font-size: 13px; }
+.notice.success { border-color: #3c6152; background: #243d35; color: #b7f4d5; }
 .project-actions, .toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .project-actions { margin: 16px 0; }
 .create-form, .settings-form { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; display: grid; gap: 9px; }
@@ -86,14 +87,37 @@ label { font-size: 12px; font-weight: 650; }
 .output-log .console-error { color: #f0a89a; }
 .output-log .console-meta { color: #aaa; }
 .document-preview { max-height: 600px; }
-.findings { display: grid; gap: 12px; margin-top: 16px; }
+.module-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 9px; align-items: end; margin: 12px 0; }
+.module-form label, .review-grid-head label { display: grid; gap: 5px; }
+.module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; margin: 12px 0 22px; }
+.module-card { min-width: 0; border: 1px solid #527b72; border-left: 4px solid #69d5a6; border-radius: 7px; background: #202d2a; padding: 13px; }
+.module-card:nth-child(3n+2) { border-left-color: #83b8f8; }
+.module-card:nth-child(3n+3) { border-left-color: #d3b5ff; }
+.module-card h4 { margin: 0; overflow-wrap: anywhere; }
+.module-card p { font-size: 12px; margin: 7px 0; overflow-wrap: anywhere; }
+.module-card ul { padding-left: 18px; font-size: 11px; overflow-wrap: anywhere; }
+.module-card form { display: grid; gap: 8px; margin-top: 10px; }
+.module-actions, .finding-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.module-actions button, .finding-actions button { font-size: 11px; }
+.review-grid-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 10px; }
+.review-grid-head h3 { margin-bottom: 0; }
+.review-grid-head label { width: min(100%, 220px); }
+.findings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.review-failures, .deleted-points, .duplicate-review { display: grid; gap: 10px; margin-top: 12px; }
 .finding { border: 1px solid var(--line); border-radius: 7px; background: #242424; padding: 14px; }
+.finding { min-width: 0; overflow-wrap: anywhere; }
 .finding.invalid { border-color: #88644f; }
 .finding-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 10px; }
 .finding-head strong { color: var(--green); font-size: 12px; }
 .finding textarea { min-height: 75px; }
-.finding-fields { display: grid; grid-template-columns: minmax(160px, 1fr) 140px 140px 180px; gap: 8px; margin-top: 10px; }
+.finding-fields { display: grid; gap: 8px; margin-top: 10px; }
 .finding-fields label { display: grid; gap: 5px; }
+.finding details { margin: 8px 0; font-size: 11px; }
+.finding summary { cursor: pointer; color: var(--blue); }
+.finding .output-log { height: auto; max-height: 200px; }
+.duplicate-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 2fr) auto; gap: 8px; align-items: end; }
+.duplicate-row label { display: grid; gap: 5px; }
+.duplicate-row > span { overflow-wrap: anywhere; font-size: 12px; }
 .finding .citation, .finding .issue { font-size: 11px; margin: 7px 0; }
 .finding .issue { color: #f0c2a7; }
 .finding .citation { color: #a9ccff; }
@@ -117,5 +141,6 @@ label { font-size: 12px; font-weight: 650; }
 .saved-detail p { margin: 6px 0; overflow-wrap: anywhere; }
 .suggestions { border: 1px solid #40556b; background: #1d2834; border-radius: 6px; padding: 12px; margin-top: 12px; font-size: 12px; }
 .suggestions pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 700px) { .settings-grid, .finding-fields, .saved-controls { grid-template-columns: 1fr; } .panel-head { flex-wrap: wrap; } }
+@media (max-width: 1000px) { .findings { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .settings-grid, .saved-controls, .module-form, .duplicate-row { grid-template-columns: 1fr; } .findings { grid-template-columns: 1fr; } .panel-head { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .progress-fill { transition: none; } .model-steps [data-state='active'] .model-step-icon { animation: none; border-top-color: var(--green); } }

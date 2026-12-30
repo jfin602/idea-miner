@@ -8,6 +8,11 @@ const element = (tag, className = '', text = '') => {
 let project = null;
 let findings = [];
 let reviews = {};
+let modules = [];
+let reviewIssues = [];
+const drafts = new Map();
+const correctionDrafts = new Map();
+const moduleDrafts = new Map();
 let savedPoints = [];
 let savedReviews = {};
 let savedEmptyExcerpts = 0;
@@ -66,7 +71,7 @@ function clearModelRate() {
   rate.style.removeProperty('color');
 }
 
-function notice(message) { $('notice').textContent = message; $('notice').hidden = !message; }
+function notice(message, tone = 'warning') { $('notice').textContent = message; $('notice').hidden = !message; $('notice').classList.toggle('success', tone === 'success'); }
 async function api(url, body) {
   const response = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (response.status === 204) return null;
@@ -108,6 +113,7 @@ async function openProject(path) {
   $('system-prompt').value = config.prompt;
   $('chunk-size').value = config.chunkSize;
   $('point-limit').value = config.pointLimit;
+  await loadModules();
   await Promise.all([refreshSources(), refreshModels(), loadFindings(), loadSavedPoints(), recentProjects()]);
   $('project-select').hidden = true;
   $('workspace').hidden = false;
@@ -141,13 +147,18 @@ function clearProjectDisplay() {
   $('document-preview').textContent = '';
   $('saved-search').value = '';
   $('saved-filter').value = 'all';
+  drafts.clear();
+  correctionDrafts.clear();
+  moduleDrafts.clear();
+  for (const id of ['modules', 'findings', 'review-failures', 'duplicate-review', 'deleted-points']) $(id).replaceChildren();
 }
 async function resetProject() {
   if (extraction) throw new Error('Stop extraction before resetting this project.');
   if (!window.confirm(`Are you sure you want to reset "${project.info.name}"?\n\nThis clears saved excerpts, findings, reviews, and the generated document. Settings and everything in raw/ will stay.`)) return;
   await api('/api/projects/reset', { project: project.path });
   clearProjectDisplay();
-  await Promise.all([loadFindings(), loadSavedPoints(), refreshSources()]);
+  await Promise.all([loadModules(), loadSavedPoints(), refreshSources()]);
+  await loadFindings();
   step('extract');
   notice('Project reset. Settings and raw files were kept.');
 }
@@ -184,7 +195,7 @@ async function saveSettings(event) {
   event?.preventDefault();
   if (extraction) throw new Error('Stop extraction before changing settings.');
   const config = {
-    focus: $('focus').value.trim(), prompt: $('system-prompt').value.trim(), model: $('model').value,
+    focus: $('focus').value.trim(), prompt: $('system-prompt').value, model: $('model').value,
     chunkSize: Number($('chunk-size').value), pointLimit: Number($('point-limit').value)
   };
   if (!config.focus || !config.prompt.includes('{{focus}}')) throw new Error('Add a project focus and keep {{focus}} in the prompt.');
@@ -328,7 +339,7 @@ async function startExtraction() {
     $('file-progress-label').textContent = 'All files complete.';
     $('excerpt-progress-label').textContent = 'All excerpts complete.';
     $('model-phase').textContent = 'Complete';
-    notice('Extraction complete. Review the saved findings and failures.');
+    notice('Extraction complete. Review the saved findings and failures.', 'success');
     step('review');
   } catch (error) {
     const state = error.name === 'AbortError' ? 'Stopped' : 'Paused';
@@ -347,11 +358,16 @@ async function startExtraction() {
     updatePoints();
   }
 }
-async function loadFindings() {
+async function loadModules() {
+  modules = (await api(`/api/modules${projectQuery()}`)).modules;
+  renderModules();
+}
+async function loadFindings(skipDraftId = '') {
   const result = await api(`/api/findings${projectQuery()}`);
   findings = result.findings;
   reviews = result.reviews;
-  renderFindings(result.issues);
+  reviewIssues = result.issues;
+  renderFindings(skipDraftId);
 }
 async function loadSavedPoints() {
   const result = await api(`/api/saved-points${projectQuery()}`);
@@ -419,23 +435,24 @@ function renderSavedPoints() {
   }
   if (!visible.length) container.append(element('p', 'muted', savedPoints.length ? 'No points match these filters.' : 'No saved points yet. Extract source files to create them.'));
 }
-function renderFindings(issues) {
-  const container = $('findings');
+function renderFailures() {
+  const container = $('review-failures');
   container.replaceChildren();
-  $('finding-count').textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'} · ${issues.length} failure${issues.length === 1 ? '' : 's'}`;
-  for (const issue of issues) {
+  for (const issue of reviewIssues) {
     const card = element('div', 'finding invalid');
+    card.dataset.issueId = issue.id;
     card.append(element('strong', '', `${issue.source}:L${issue.first}-L${issue.last}`), element('p', 'issue', issue.error));
     if (issue.rawResponse) card.append(element('pre', 'output-log', issue.rawResponse));
     if (issue.status === 'invalid') {
       const label = element('label', '', 'Corrected extraction (kind|lines|tags|statement, or NONE)');
       const corrected = element('textarea');
-      corrected.value = issue.correctedResponse || issue.rawResponse;
+      corrected.value = correctionDrafts.get(issue.id) ?? issue.correctedResponse ?? issue.rawResponse;
       label.append(corrected);
       const save = element('button', 'primary', 'Save correction');
       save.type = 'button';
       save.addEventListener('click', () => run(async () => {
         await api('/api/correct', { project: project.path, correction: { id: issue.id, response: corrected.value } });
+        correctionDrafts.delete(issue.id);
         await Promise.all([loadFindings(), loadSavedPoints()]);
         notice('Correction saved. The original model reply remains stored.');
       }));
@@ -443,48 +460,183 @@ function renderFindings(issues) {
     }
     container.append(card);
   }
-  for (const finding of findings) {
-    const review = reviews[finding.id] || {};
-    const card = element('article', `finding${finding.issues.length ? ' invalid' : ''}`);
-    const head = element('div', 'finding-head');
-    head.append(element('strong', '', `${finding.source}:L${finding.first}-L${finding.last} · rank ${finding.rank}`), element('span', 'badge', finding.kind || 'Invalid kind'));
-    card.append(head);
-    const statement = element('textarea'); statement.value = review.statement ?? finding.statement; statement.setAttribute('aria-label', 'Finding statement'); card.append(statement);
-    for (const issue of finding.issues) card.append(element('p', 'issue', issue));
-    finding.citations.forEach((citation, index) => {
-      card.append(element('p', 'citation', `${citation.path}:L${citation.start}-L${citation.end} (${citation.speaker})`));
-      if (finding.citationText[index]) {
-        const details = element('details');
-        details.append(element('summary', '', 'Read cited lines'), element('pre', 'output-log', finding.citationText[index]));
-        card.append(details);
-      }
-    });
-    const fields = element('div', 'finding-fields');
-    const tags = labelledInput('Categories (comma separated)', review.tags ?? finding.tags.join(', '));
-    const kind = labelledSelect('Kind', ['decision', 'proposal', 'general idea'], review.kind || finding.kind);
-    const status = labelledSelect('Review', ['pending', 'approved', 'rejected'], review.status || 'pending');
-    if (finding.issues.length) status.input.disabled = true;
-    const duplicate = labelledSelect('Duplicate of', [''], review.duplicateOf || '');
-    duplicate.input.options[0].textContent = 'Separate point';
-    for (const other of findings.filter(item => item.id !== finding.id && !item.issues.length)) duplicate.input.add(new Option(`${other.source}:L${other.first} #${other.rank} · ${other.statement.slice(0, 40)}`, other.id));
-    duplicate.input.value = review.duplicateOf || '';
-    fields.append(tags.label, kind.label, status.label, duplicate.label);
-    card.append(fields);
-    const conflict = labelledInput('Disagreement note (optional)', review.conflictNote || '');
-    card.append(conflict.label);
-    const save = element('button', 'primary', 'Save review');
-    save.type = 'button';
-    save.addEventListener('click', () => run(async () => {
-      const payload = { id: finding.id, statement: statement.value, tags: tags.input.value, kind: kind.input.value,
-        status: status.input.value, duplicateOf: duplicate.input.value, conflictNote: conflict.input.value };
-      const result = await api('/api/review', { project: project.path, review: payload });
-      reviews[finding.id] = result.review;
-      notice('Review saved in the project directory.');
+  if (!reviewIssues.length) container.append(element('p', 'muted', 'No parsing failures.'));
+}
+function saveDrafts(skipId = '') {
+  for (const card of document.querySelectorAll('[data-issue-id]')) {
+    const text = card.querySelector('textarea');
+    if (text) correctionDrafts.set(card.dataset.issueId, text.value);
+  }
+  for (const card of document.querySelectorAll('[data-point-id]')) {
+    const id = card.dataset.pointId;
+    if (id !== skipId) drafts.set(id, { ...drafts.get(id), statement: card.querySelector('textarea').value, tags: card.querySelector('input').value, moduleId: card.querySelector('select')?.value ?? '' });
+  }
+  for (const row of document.querySelectorAll('[data-duplicate-id]')) {
+    const id = row.dataset.duplicateId;
+    if (id !== skipId) drafts.set(id, { ...drafts.get(id), duplicateOf: row.querySelector('select').value, conflictNote: row.querySelector('input').value });
+  }
+  if (skipId) drafts.delete(skipId);
+}
+function reviewPayload(finding, changes = {}, values = {}) {
+  const review = reviews[finding.id] || {};
+  return { id: finding.id, statement: values.statement ?? review.statement ?? finding.statement,
+    tags: values.tags ?? review.tags ?? finding.tags.join(', '), kind: review.kind || finding.kind,
+    status: review.status || 'pending', duplicateOf: review.duplicateOf || '', conflictNote: review.conflictNote || '', moduleId: review.moduleId || '', ...changes };
+}
+async function saveReview(finding, changes, values) {
+  const result = await api('/api/review', { project: project.path, review: reviewPayload(finding, changes, values) });
+  reviews[finding.id] = result.review;
+  return result.review;
+}
+function renderModules() {
+  const container = $('modules');
+  for (const card of container.querySelectorAll('[data-module-id]')) {
+    const form = card.querySelector('form');
+    if (!form.hidden) moduleDrafts.set(card.dataset.moduleId, { name: form.querySelectorAll('input')[0].value, description: form.querySelectorAll('input')[1].value });
+  }
+  const filter = $('review-filter');
+  const selected = filter.value;
+  filter.replaceChildren(new Option('Unassigned', ''));
+  for (const module of modules) filter.add(new Option(module.name, module.id));
+  filter.value = modules.some(module => module.id === selected) ? selected : '';
+  container.replaceChildren();
+  for (const [index, module] of modules.entries()) {
+    const points = findings.filter(finding => reviews[finding.id]?.moduleId === module.id && reviews[finding.id]?.status === 'approved' && !finding.issues.length);
+    const card = element('article', 'module-card');
+    card.dataset.moduleId = module.id;
+    card.append(element('h4', '', module.name), element('p', '', module.description), element('p', '', `${points.length} assigned point${points.length === 1 ? '' : 's'}`));
+    const list = element('ul');
+    for (const point of points) list.append(element('li', '', reviews[point.id]?.statement || point.statement));
+    if (points.length) card.append(list);
+    const actions = element('div', 'module-actions');
+    const edit = element('button', '', 'Edit'); edit.type = 'button';
+    const up = element('button', '', 'Move up'); up.type = 'button'; up.disabled = index === 0;
+    const down = element('button', '', 'Move down'); down.type = 'button'; down.disabled = index === modules.length - 1;
+    const remove = element('button', 'danger', 'Delete'); remove.type = 'button';
+    actions.append(edit, up, down, remove); card.append(actions);
+    const form = element('form'); form.hidden = true;
+    const name = labelledInput('Name', module.name), description = labelledInput('Description', module.description);
+    if (moduleDrafts.has(module.id)) { name.input.value = moduleDrafts.get(module.id).name; description.input.value = moduleDrafts.get(module.id).description; form.hidden = false; }
+    name.input.required = true; description.input.required = true;
+    const submit = element('button', 'primary', 'Save module'); submit.type = 'submit';
+    form.append(name.label, description.label, submit); card.append(form);
+    edit.addEventListener('click', () => { form.hidden = !form.hidden; if (!form.hidden) name.input.focus(); });
+    form.addEventListener('submit', event => run(async () => {
+      event.preventDefault();
+      modules = (await api('/api/modules/update', { project: project.path, update: { id: module.id, name: name.input.value, description: description.input.value } })).modules;
+      moduleDrafts.delete(module.id); form.hidden = true;
+      renderFindings(); notice('Module updated.', 'success');
     }));
-    card.append(save);
+    const reorder = direction => run(async () => {
+      const ids = modules.map(item => item.id);
+      [ids[index], ids[index + direction]] = [ids[index + direction], ids[index]];
+      modules = (await api('/api/modules/reorder', { project: project.path, update: { ids } })).modules;
+      renderFindings();
+    });
+    up.addEventListener('click', () => reorder(-1)); down.addEventListener('click', () => reorder(1));
+    remove.addEventListener('click', () => run(async () => {
+      if (!window.confirm(`Delete module "${module.name}"? Its points will become pending and Unassigned.`)) return;
+      modules = (await api('/api/modules/delete', { project: project.path, update: { id: module.id } })).modules;
+      card.remove(); moduleDrafts.delete(module.id);
+      await loadFindings(); notice('Module deleted. Its points are pending and Unassigned.', 'success');
+    }));
     container.append(card);
   }
-  if (!findings.length && !issues.length) container.append(element('p', 'muted', 'Extract source files to start review.'));
+  if (!modules.length) container.append(element('p', 'muted', 'No modules yet. Add one to organize the document.'));
+}
+function renderFindings(skipDraftId = '') {
+  saveDrafts(skipDraftId);
+  $('finding-count').textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'} · ${reviewIssues.length} failure${reviewIssues.length === 1 ? '' : 's'}`;
+  renderModules(); renderFailures();
+  const container = $('findings'); container.replaceChildren();
+  const deleted = $('deleted-points'); deleted.replaceChildren();
+  const filter = $('review-filter').value;
+  const active = findings.filter(finding => reviews[finding.id]?.status !== 'rejected');
+  const shown = active.filter(finding => (reviews[finding.id]?.moduleId || '') === filter);
+  for (const finding of shown) {
+    const review = reviews[finding.id] || {}, draft = drafts.get(finding.id) || {};
+    const card = element('article', `finding${finding.issues.length ? ' invalid' : ''}`);
+    card.dataset.pointId = finding.id;
+    card.append(element('p', 'saved-location', `${finding.source}:L${finding.first}-L${finding.last}`));
+    const statement = element('textarea'); statement.value = draft.statement ?? review.statement ?? finding.statement;
+    statement.setAttribute('aria-label', `Statement for ${finding.id}`); card.append(statement);
+    for (const issue of finding.issues) card.append(element('p', 'issue', issue));
+    const citations = element('details');
+    citations.append(element('summary', '', `Sources (${finding.citations.length})`));
+    for (const [index, citation] of finding.citations.entries()) {
+      citations.append(element('p', 'citation', `${citation.path}:L${citation.start}-L${citation.end} (${citation.speaker})`));
+      if (finding.citationText[index]) citations.append(element('pre', 'output-log', finding.citationText[index]));
+    }
+    card.append(citations);
+    const fields = element('div', 'finding-fields');
+    const tags = labelledInput('Tags', draft.tags ?? review.tags ?? finding.tags.join(', '));
+    fields.append(tags.label); card.append(fields);
+    const actions = element('div', 'finding-actions');
+    const save = element('button', 'primary', 'Save'); save.type = 'button';
+    save.addEventListener('click', () => run(async () => {
+      await saveReview(finding, {}, { statement: statement.value, tags: tags.input.value });
+      drafts.delete(finding.id); renderModules(); notice('Point saved.', 'success');
+    }));
+    actions.append(save);
+    const placement = element('select'); placement.setAttribute('aria-label', `Module for ${finding.id}`);
+    placement.add(new Option('Unassigned', ''));
+    for (const module of modules) placement.add(new Option(module.name, module.id));
+    placement.value = draft.moduleId ?? review.moduleId ?? '';
+    if (modules.length) {
+      const place = element('button', '', 'Add / Move'); place.type = 'button'; place.disabled = !!finding.issues.length;
+      place.addEventListener('click', () => run(async () => {
+        await saveReview(finding, { status: placement.value ? 'approved' : 'pending', moduleId: placement.value }, { statement: statement.value, tags: tags.input.value });
+        await loadFindings(finding.id); notice(placement.value ? 'Point added to module.' : 'Point returned to Unassigned.', 'success');
+      }));
+      actions.append(placement, place);
+    } else {
+      const approve = element('button', '', 'Approve'); approve.type = 'button'; approve.disabled = !!finding.issues.length;
+      approve.addEventListener('click', () => run(async () => {
+        await saveReview(finding, { status: 'approved' }, { statement: statement.value, tags: tags.input.value });
+        await loadFindings(finding.id); notice('Point approved.', 'success');
+      })); actions.append(approve);
+    }
+    const remove = element('button', 'danger', 'Delete'); remove.type = 'button';
+    remove.addEventListener('click', () => run(async () => {
+      if (!window.confirm('Delete this point from working Review? You can restore it below.')) return;
+      await saveReview(finding, { status: 'rejected', moduleId: '' }, { statement: statement.value, tags: tags.input.value });
+      await loadFindings(finding.id); notice('Point deleted from working Review. It remains in Saved points.', 'success');
+    })); actions.append(remove);
+    card.append(actions); container.append(card);
+  }
+  if (!shown.length) container.append(element('p', 'muted', active.length ? 'No points in this filter.' : 'No active points yet. Extract source files to start review.'));
+  for (const finding of findings.filter(item => reviews[item.id]?.status === 'rejected')) {
+    const row = element('div', 'finding');
+    row.append(element('span', '', reviews[finding.id]?.statement || finding.statement));
+    const restore = element('button', '', 'Restore'); restore.type = 'button';
+    restore.addEventListener('click', () => run(async () => {
+      await saveReview(finding, { status: 'pending', moduleId: '', duplicateOf: '' });
+      await loadFindings(finding.id); notice('Point restored to Unassigned.', 'success');
+    })); row.append(restore); deleted.append(row);
+  }
+  if (!deleted.childElementCount) deleted.append(element('p', 'muted', 'No deleted points.'));
+  renderDuplicates();
+}
+function renderDuplicates() {
+  const container = $('duplicate-review'); container.replaceChildren();
+  for (const finding of findings.filter(item => !item.issues.length && reviews[item.id]?.status !== 'rejected')) {
+    const review = reviews[finding.id] || {}, draft = drafts.get(finding.id) || {};
+    const row = element('div', 'duplicate-row'); row.dataset.duplicateId = finding.id;
+    row.append(element('span', '', review.statement || finding.statement));
+    const target = labelledSelect('Duplicate of', [''], draft.duplicateOf ?? review.duplicateOf ?? '');
+    target.input.options[0].textContent = 'Separate point';
+    for (const other of findings.filter(item => item.id !== finding.id && !item.issues.length && reviews[item.id]?.status !== 'rejected')) target.input.add(new Option((reviews[other.id]?.statement || other.statement).slice(0, 60), other.id));
+    target.input.value = draft.duplicateOf ?? review.duplicateOf ?? '';
+    const note = labelledInput('Disagreement note', draft.conflictNote ?? review.conflictNote ?? '');
+    const save = element('button', '', 'Save duplicate'); save.type = 'button';
+    save.addEventListener('click', () => run(async () => {
+      await saveReview(finding, { duplicateOf: target.input.value, conflictNote: note.input.value });
+      drafts.set(finding.id, { ...drafts.get(finding.id), duplicateOf: target.input.value, conflictNote: note.input.value });
+      notice('Duplicate decision saved.', 'success');
+    }));
+    row.append(target.label, note.label, save); container.append(row);
+  }
+  if (!container.childElementCount) container.append(element('p', 'muted', 'No valid points to compare yet.'));
 }
 function labelledInput(title, value) {
   const label = element('label', '', title), input = element('input');
@@ -511,7 +663,7 @@ async function suggestReview() {
         status: review.status || 'pending', duplicateOf: suggestion.duplicateOf || '', conflictNote: suggestion.conflictNote || ''
       } });
       reviews[finding.id] = result.review;
-      row.remove(); renderFindings([]);
+      row.remove(); renderFindings();
     }));
     row.append(apply); box.append(row);
   }
@@ -538,6 +690,12 @@ $('refresh-models').addEventListener('click', () => run(refreshModels));
 $('settings-form').addEventListener('submit', event => run(() => saveSettings(event)));
 $('start-extraction').addEventListener('click', () => run(startExtraction));
 $('stop-extraction').addEventListener('click', () => extraction?.abort());
+$('module-form').addEventListener('submit', event => run(async () => {
+  event.preventDefault();
+  modules = (await api('/api/modules/create', { project: project.path, update: { name: $('module-name').value, description: $('module-description').value } })).modules;
+  $('module-form').reset(); renderFindings(); notice('Module created.', 'success');
+}));
+$('review-filter').addEventListener('change', () => renderFindings());
 $('suggest-review').addEventListener('click', () => run(suggestReview));
 $('saved-search').addEventListener('input', renderSavedPoints);
 $('saved-filter').addEventListener('change', renderSavedPoints);

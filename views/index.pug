@@ -147,9 +147,30 @@ html(lang='en')
               p.eyebrow STEP 2 / REVIEW
               h2#review-title Refine findings
             span#finding-count.badge 0 findings
-          p Check citations against their sources. Saved parsing failures appear first; correct them here without losing the original model reply. Edit wording and categories, mark duplicates, and approve only supported findings.
+          p Define modules, then place source-backed points in them. Placing a valid point accepts it for the document. Save wording and tags at any time.
+          h3 Modules
+          form#module-form.module-form
+            label(for='module-name') Module name
+              input#module-name(required maxlength='100')
+            label(for='module-description') Description
+              input#module-description(required maxlength='500')
+            button.primary(type='submit') Add module
+          #modules.module-grid
+          h3 Parsing failures
+          #review-failures.review-failures
+          .review-grid-head
+            h3 Current points
+            label(for='review-filter') Show
+              select#review-filter
+                option(value='') Unassigned
+          #findings.findings
+          h3 Deleted points
+          #deleted-points.deleted-points
+          h3 Duplicate review
+          p.help Duplicate links stay separate from point cards. Review and save them explicitly.
+          #duplicate-review.duplicate-review
           .form-row
-            button#suggest-review(type='button') Ask model for grouping suggestions
+            button#suggest-review(type='button') Ask model for suggestions
             span#review-status.muted
           #suggestions.suggestions(hidden)
           #findings.findings
