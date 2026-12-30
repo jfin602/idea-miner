@@ -109,12 +109,23 @@ app.post('/api/extract', route(async (request, response) => {
   await call(script('project'), ['inspect', project]);
   response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
   response.setHeader('Cache-Control', 'no-cache');
-  const child = spawn(script('extract'), [project], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(script('extract'), [project], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, IDEA_MINER_EVENTS: '1' } });
   const send = (type, value) => { if (!response.destroyed) response.write(`${JSON.stringify({ type, value })}\n`); };
   child.stdout.on('data', chunk => send('output', chunk.toString()));
-  child.stderr.on('data', chunk => send('error', chunk.toString()));
+  let errorBuffer = '';
+  child.stderr.on('data', chunk => {
+    errorBuffer += chunk.toString();
+    const lines = errorBuffer.split('\n');
+    errorBuffer = lines.pop();
+    for (const line of lines) {
+      if (line.startsWith('\x1e')) {
+        try { send('progress', JSON.parse(line.slice(1))); }
+        catch { send('error', `${line}\n`); }
+      } else if (line) send('error', `${line}\n`);
+    }
+  });
   child.on('error', error => { send('error', error.message); response.end(); });
-  child.on('close', code => { send('done', code); response.end(); });
+  child.on('close', code => { if (errorBuffer) send('error', errorBuffer); send('done', code); response.end(); });
   response.on('close', () => {
     if (child.exitCode === null && child.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch {} }
   });

@@ -8,6 +8,9 @@ import * as storage from './storage.mjs';
 const [command, projectArg, sourceArg] = process.argv.slice(2);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const settingsDigest = config => digest(JSON.stringify([config.focus, config.prompt, config.model, config.chunkSize, config.pointLimit]));
+const emitProgress = (kind, count = 1) => {
+  if (process.env.IDEA_MINER_EVENTS === '1') process.stderr.write(`\x1e${JSON.stringify({ kind, count })}\n`);
+};
 
 async function projectAt(input) {
   if (!input) throw new Error('A project directory is required.');
@@ -85,7 +88,7 @@ async function saveRecord(project, record) {
   await atomicWrite(recordFile(project, record.id), `${JSON.stringify(record, null, 2)}\n`);
 }
 
-async function modelCall(model, system, user) {
+async function modelCall(model, system, user, onText) {
   const base = (process.env.LM_STUDIO_URL || 'http://127.0.0.1:1234/v1').replace(/\/$/, '');
   const requestedTimeout = Number(process.env.LM_STUDIO_TIMEOUT_MS);
   const timeoutMs = Number.isInteger(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 20 * 60 * 1000;
@@ -93,12 +96,38 @@ async function modelCall(model, system, user) {
   try {
     const response = await fetch(`${base}/chat/completions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, max_tokens: 4096 }),
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, max_tokens: 4096, ...(onText ? { stream: true } : {}) }),
       signal
     });
-    const body = await response.text();
-    if (!response.ok) throw new Error(`LM Studio returned ${response.status}: ${body.slice(0, 500)}`);
-    const text = JSON.parse(body).choices?.[0]?.message?.content;
+    if (!response.ok) throw new Error(`LM Studio returned ${response.status}: ${(await response.text()).slice(0, 500)}`);
+    let text;
+    if (onText && response.headers.get('content-type')?.includes('text/event-stream')) {
+      text = '';
+      let buffer = '';
+      const decoder = new TextDecoder();
+      const accept = frame => {
+        const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+        if (!data || data === '[DONE]') return;
+        const part = JSON.parse(data).choices?.[0]?.delta?.content;
+        if (typeof part === 'string') { text += part; onText(part); }
+      };
+      for await (const chunk of response.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        buffer = buffer.replace(/\r\n/g, '\n');
+        let boundary;
+        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+          accept(buffer.slice(0, boundary));
+          buffer = buffer.slice(boundary + 2);
+        }
+      }
+      buffer += decoder.decode();
+      buffer = buffer.replace(/\r\n/g, '\n');
+      if (buffer.trim()) accept(buffer);
+    } else {
+      const body = await response.text();
+      text = JSON.parse(body).choices?.[0]?.message?.content;
+      if (typeof text === 'string') onText?.(text);
+    }
     if (typeof text !== 'string' || !text.trim()) throw new Error('LM Studio returned no text.');
     return text;
   } catch (error) {
@@ -125,13 +154,33 @@ async function extractRange(project, source, first, last, depth = 0) {
   const user = `Source path: ${source.path}\nAssigned lines: L${first}-L${last}\n${context}\n${text}`;
   const system = project.config.prompt.replaceAll('{{focus}}', project.config.focus).replaceAll('{{limit}}', String(project.config.pointLimit));
   console.log(`Extracting ${source.path}:L${first}-L${last}`);
+  let lineBuffer = '';
+  let partialRaw = '';
+  let discovered = 0;
+  const discoverLine = line => {
+    if (/^\s*(?:(?:[-*]|\d+[.)])\s+)?[DPI]\s*\|/i.test(line)) { discovered++; emitProgress('point-discovered'); }
+  };
+  const output = chunk => {
+    process.stdout.write(chunk);
+    partialRaw += chunk;
+    lineBuffer += chunk;
+    const lines = lineBuffer.split('\n');
+    lineBuffer = lines.pop();
+    for (const line of lines) discoverLine(line);
+  };
   try {
-    const rawResponse = await modelCall(project.config.model, system, user);
-    console.log(rawResponse);
+    const rawResponse = await modelCall(project.config.model, system, user, output);
+    if (lineBuffer.trim()) discoverLine(lineBuffer);
+    if (!rawResponse.endsWith('\n')) process.stdout.write('\n');
     const result = validateResponse(rawResponse, source.path, first, last, source.speakers, project.config.pointLimit);
     const findings = result.findings.map((finding, index) => ({ ...finding, id: `${id}-${index + 1}`, issues: [...result.issues, ...finding.issues] }));
+    if (findings.length !== discovered) emitProgress('points-adjusted', findings.length - discovered);
+    discovered = findings.length;
     await saveRecord(project, { id, source: source.path, sourceHash: source.hash, settingsHash: project.settingsHash, first, last, contextStart, rawResponse, findings, issues: result.issues, status: result.issues.length || findings.some(finding => finding.issues.length) ? 'invalid' : 'done', settings: project.config });
+    for (const _finding of findings) emitProgress('point-saved');
+    discovered = 0;
   } catch (error) {
+    if (discovered) emitProgress('points-adjusted', -discovered);
     if (depth < 3 && first < last && /context|token|length|too large|peg-gemma4|LM Studio returned (400|413|422|500)/i.test(error.message)) {
       await saveRecord(project, { id, source: source.path, sourceHash: source.hash, settingsHash: project.settingsHash, first, last, contextStart, status: 'split', error: error.message, settings: project.config });
       const middle = Math.floor((first + last) / 2);
@@ -139,7 +188,7 @@ async function extractRange(project, source, first, last, depth = 0) {
       await extractRange(project, source, middle + 1, last, depth + 1);
       return;
     }
-    await saveRecord(project, { id, source: source.path, sourceHash: source.hash, settingsHash: project.settingsHash, first, last, contextStart, status: 'error', error: error.message, settings: project.config });
+    await saveRecord(project, { id, source: source.path, sourceHash: source.hash, settingsHash: project.settingsHash, first, last, contextStart, rawResponse: partialRaw, status: 'error', error: error.message, settings: project.config });
     throw error;
   }
 }

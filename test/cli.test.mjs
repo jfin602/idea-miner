@@ -119,6 +119,60 @@ test('CLI creates, extracts, resumes, validates, reviews, and compiles', async (
   }
 });
 
+test('streaming extraction discovers points before saving them and preserves malformed output', async () => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'idea-miner-progress-'));
+  let streamed = false;
+  const server = http.createServer(async (request, response) => {
+    if (request.url === '/v1/models') {
+      response.setHeader('Content-Type', 'application/json');
+      return response.end(JSON.stringify({ data: [{ id: 'stream-model' }] }));
+    }
+    if (request.url === '/v1/chat/completions') {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      streamed = JSON.parse(Buffer.concat(chunks).toString()).stream === true;
+      response.setHeader('Content-Type', 'text/event-stream');
+      const frame = content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\r\n\r\n`;
+      const first = frame('P|2|Storage|First point.\n');
+      response.write(first.slice(0, first.length - 3));
+      response.write(first.slice(first.length - 3));
+      response.write(frame('I|3|Storage|Second point.\n'));
+      response.write(frame('A malformed line.'));
+      return response.end('data: [DONE]\r\n\r\n');
+    }
+    response.statusCode = 404;
+    response.end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const env = { ...process.env, LM_STUDIO_URL: `http://127.0.0.1:${server.address().port}/v1`, IDEA_MINER_EVENTS: '1' };
+  const command = (name, args, input = '') => new Promise((resolve, reject) => {
+    const child = spawn(path.join(scripts, `${name}.sh`), args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', code => code ? reject(new Error(`${stdout}\n${stderr}`)) : resolve({ stdout, stderr }));
+    child.stdin.end(input);
+  });
+  try {
+    const created = JSON.parse((await command('project', ['create', parent, 'study'])).stdout);
+    const project = created.path;
+    await fs.writeFile(path.join(project, 'raw', 'source.md'), '## User\nFirst point.\nSecond point.\n');
+    await command('project', ['settings', project], JSON.stringify({ ...created.info.config, focus: 'Storage', model: 'stream-model' }));
+    const result = await command('extract', [project]);
+    assert.equal(streamed, true);
+    assert.match(result.stdout, /P\|2\|Storage\|First point\.\nI\|3\|Storage\|Second point\.\nA malformed line\./);
+    const events = result.stderr.split('\n').filter(Boolean).map(line => JSON.parse(line.slice(1)));
+    assert.deepEqual(events.map(event => event.kind), ['file-start', 'point-discovered', 'point-discovered', 'point-saved', 'point-saved', 'file-complete']);
+    const findings = JSON.parse((await command('findings', [project])).stdout);
+    assert.equal(findings.findings.length, 2);
+    assert.match(findings.issues[0].rawResponse, /A malformed line\./);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(parent, { recursive: true, force: true });
+  }
+});
+
 test('CLI pauses at a timed-out excerpt without starting the next file', async () => {
   const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'idea-miner-timeout-'));
   let requests = 0;

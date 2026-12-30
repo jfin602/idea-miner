@@ -117,10 +117,36 @@ async function startExtraction() {
   extraction = new AbortController();
   $('start-extraction').disabled = true;
   $('stop-extraction').disabled = false;
-  $('model-output').textContent = '';
-  $('progress-label').textContent = 'Starting extraction…';
-  let filesStarted = 0;
-  const track = document.querySelector('.progress-track');
+  const outputLog = $('model-output');
+  const outputText = document.createTextNode('');
+  outputLog.replaceChildren(outputText);
+  let scrollQueued = false;
+  let filesComplete = 0;
+  let pointsSaved = findings.length;
+  let pointsDiscovered = pointsSaved;
+  let currentFile = '';
+  let pointFrames = Promise.resolve();
+  let pendingDiscoveryPaint = false;
+  const updateFiles = () => {
+    const remaining = sources.length - filesComplete;
+    $('file-progress-count').textContent = `${remaining} remaining · ${filesComplete} / ${sources.length} complete`;
+    $('file-progress-fill').style.width = `${sources.length ? filesComplete / sources.length * 100 : 0}%`;
+    $('file-progress-track').setAttribute('aria-valuemax', String(Math.max(sources.length, 1)));
+    $('file-progress-track').setAttribute('aria-valuenow', String(filesComplete));
+    $('file-progress-label').textContent = currentFile ? `Current file: ${currentFile}` : 'Starting extraction…';
+  };
+  const updatePoints = () => {
+    $('point-progress-count').textContent = `${pointsSaved} / ${pointsDiscovered} saved`;
+    $('point-progress-fill').style.width = `${pointsDiscovered ? pointsSaved / pointsDiscovered * 100 : 100}%`;
+    $('point-progress-track').setAttribute('aria-valuemax', String(Math.max(pointsDiscovered, 1)));
+    $('point-progress-track').setAttribute('aria-valuenow', String(pointsDiscovered ? pointsSaved : 1));
+    $('point-progress-track').setAttribute('aria-valuetext', pointsDiscovered ? `${pointsSaved} of ${pointsDiscovered} discovered data points saved` : 'No data points discovered yet');
+    const pending = pointsDiscovered - pointsSaved;
+    $('point-progress-label').textContent = pending ? `${pending} new point${pending === 1 ? '' : 's'} awaiting save.` :
+      pointsSaved ? 'All discovered points saved.' : 'Waiting for data points from the model.';
+  };
+  updateFiles();
+  updatePoints();
   try {
     const response = await fetch('/api/extract', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: project.path }), signal: extraction.signal });
     if (!response.ok) throw new Error((await response.json()).error);
@@ -137,29 +163,50 @@ async function startExtraction() {
         if (!line) continue;
         const event = JSON.parse(line);
         if (event.type === 'done') { failed = event.value !== 0; continue; }
-        $('model-output').textContent += event.value;
-        $('model-output').scrollTop = $('model-output').scrollHeight;
-        if (event.type === 'output') {
-          for (const match of event.value.matchAll(/^=== (.+) ===$/gm)) {
-            filesStarted++;
-            $('progress-label').textContent = match[1];
-            $('progress-count').textContent = `${filesStarted} / ${sources.length}`;
-            $('progress-fill').style.width = `${Math.round(filesStarted / sources.length * 100)}%`;
-            track.setAttribute('aria-valuemax', sources.length);
-            track.setAttribute('aria-valuenow', filesStarted);
+        if (event.type === 'progress') {
+          const { kind, count = 1, path } = event.value;
+          if (kind === 'file-start') { currentFile = path; updateFiles(); }
+          if (kind === 'file-complete') { filesComplete++; currentFile = ''; updateFiles(); }
+          if (kind === 'point-discovered' || kind === 'points-adjusted') {
+            pointsDiscovered = Math.max(pointsSaved, pointsDiscovered + count);
+            updatePoints();
+            if (count > 0) pendingDiscoveryPaint = true;
           }
+          if (kind === 'point-saved') {
+            pointFrames = pointFrames.then(() => new Promise(resolve => {
+              const advance = () => { pointsSaved = Math.min(pointsDiscovered, pointsSaved + count); updatePoints(); resolve(); };
+              if (document.hidden) advance();
+              else if (pendingDiscoveryPaint) {
+                pendingDiscoveryPaint = false;
+                requestAnimationFrame(() => requestAnimationFrame(advance));
+              } else requestAnimationFrame(advance);
+            }));
+          }
+          continue;
+        }
+        outputText.appendData(event.value);
+        if (!scrollQueued) {
+          scrollQueued = true;
+          requestAnimationFrame(() => { outputLog.scrollTop = outputLog.scrollHeight; scrollQueued = false; });
         }
       }
     }
+    await pointFrames;
     if (failed) throw new Error('The current excerpt failed. Read the output, then resume.');
+    $('file-progress-label').textContent = 'All source files complete.';
     notice('Extraction complete. Review the saved findings and failures.');
     step('review');
   } catch (error) {
+    if (currentFile) $('file-progress-label').textContent = `${error.name === 'AbortError' ? 'Stopped' : 'Paused'} at: ${currentFile}`;
     notice(error.name === 'AbortError' ? 'Extraction stopped. Completed excerpts are saved; Start resumes them.' : `Extraction paused: ${error.message}`);
   } finally {
     extraction = null;
     $('stop-extraction').disabled = true;
     await Promise.all([refreshSources(), loadFindings()]);
+    await pointFrames;
+    pointsSaved = findings.length;
+    pointsDiscovered = pointsSaved;
+    updatePoints();
   }
 }
 async function loadFindings() {

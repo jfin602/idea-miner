@@ -79,12 +79,19 @@ html(lang='en')
               button#start-extraction(type='button' disabled) Start / resume extraction
               button#stop-extraction(type='button' disabled) Stop
           .progress-panel
-            .progress-head
-              span.eyebrow EXTRACTION PROGRESS
-              strong#progress-count 0 / 0
-              span#progress-label No extraction started
-            .progress-track(role='progressbar' aria-label='Source files started' aria-valuemin='0' aria-valuemax='0' aria-valuenow='0')
-              #progress-fill.progress-fill
+            span.eyebrow EXTRACTION PROGRESS
+            .meter-head
+              span Files remaining
+              strong#file-progress-count 0 remaining
+            #file-progress-track.progress-track(role='progressbar' aria-label='Source files completed' aria-valuemin='0' aria-valuemax='0' aria-valuenow='0')
+              #file-progress-fill.progress-fill.file-fill
+            p#file-progress-label.meter-note No extraction started.
+            .meter-head
+              span Data points collected
+              strong#point-progress-count 0 / 0 saved
+            #point-progress-track.progress-track(role='progressbar' aria-label='Data points saved out of points discovered' aria-valuemin='0' aria-valuemax='0' aria-valuenow='0')
+              #point-progress-fill.progress-fill.point-fill
+            p#point-progress-label.meter-note New points appear as the model responds.
           h3 Model output
           pre#model-output.output-log(aria-live='polite') No model output yet.
         section#review-panel.panel(aria-labelledby='review-title' hidden)

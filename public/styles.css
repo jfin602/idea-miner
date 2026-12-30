@@ -45,12 +45,15 @@ label { font-size: 12px; font-weight: 650; }
 .settings-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
 .settings-grid > div { display: grid; gap: 6px; }
 .progress-panel { margin-top: 18px; padding: 18px; }
-.progress-head { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
-.progress-head strong { font-size: 28px; font-weight: 650; }
-.progress-head span:last-child { color: var(--muted); font-size: 12px; }
-.progress-track { height: 22px; border-radius: 999px; background: #303030; border: 1px solid #4a4a4a; margin: 15px 0 0; overflow: hidden; }
-.progress-fill { width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4aa8a3, #69d5a6); transition: width .25s ease; }
+.meter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 16px; font-size: 13px; }
+.meter-head strong { font-size: 15px; }
+.progress-track { height: 19px; border-radius: 999px; background: #303030; border: 1px solid #4a4a4a; margin-top: 8px; overflow: hidden; }
+.progress-fill { width: 0; height: 100%; border-radius: inherit; transition: width .2s ease; }
+.file-fill { background: linear-gradient(90deg, #398c6e, var(--green)); }
+.point-fill { background: linear-gradient(90deg, #b85f65, #f0a89a); }
+.meter-note { margin: 6px 0 0; font-size: 12px; }
 .output-log, .document-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; background: #171717; border: 1px solid var(--line); border-radius: 6px; padding: 13px; font-size: 12px; line-height: 1.5; }
+.output-log { height: clamp(360px, 48vh, 620px); max-height: none; }
 .document-preview { max-height: 600px; }
 .findings { display: grid; gap: 12px; margin-top: 16px; }
 .finding { border: 1px solid var(--line); border-radius: 7px; background: #242424; padding: 14px; }
