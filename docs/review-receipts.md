@@ -31,3 +31,11 @@ Changed: `scripts/point-order.sh`, `scripts/engine.mjs`, `server.js`, `public/ap
 Checks: focused CLI tests and `npm test` passed (16 tests); JavaScript and shell syntax, Pug render, and diff whitespace checks passed. In a temporary browser fixture with a fake model endpoint, the source-range header was absent and statement fields showed their full content at wide, middle, and narrow widths. Mouse drag and arrow-key reorder persisted across reopening; a hidden module point kept its position, an unsaved edit survived a reorder, and a moving CSS transform was directly observed during the animation. No active user project or live model was used.
 
 Risk and manual checks: Touch drag, another browser engine, and assistive technology were not directly checked.
+
+## Packed grid refinement — PASS
+
+Changed: `public/app.mjs`, `public/styles.css`, `views/index.pug`, and `README.md`.
+
+Checks: JavaScript syntax, Pug render, diff whitespace check, and `npm test` passed (16 tests). In the temporary fixture project, the three-column grid had zero measured vertical gaps, all statement text fit, and no horizontal overflow. At 850px and 390px the grid became two and one columns with touching cards and full text. Editing a statement and expanding its citation grew the card without a visible gap. The six-square grip supported diagonal drags upward and downward across columns; the new order survived reopening. The browser reported no console errors. No active user project or live model was used.
+
+Risk and manual checks: Touch drag, another browser engine, and assistive technology were not directly checked.

@@ -90,7 +90,10 @@ function step(name) {
     if (item === name) $(`show-${item}`).setAttribute('aria-current', 'step');
     else $(`show-${item}`).removeAttribute('aria-current');
   }
-  if (name === 'review') for (const statement of $('findings').querySelectorAll('textarea')) sizeStatement(statement);
+  if (name === 'review') {
+    for (const statement of $('findings').querySelectorAll('textarea')) sizeStatement(statement);
+    sizePointGrid();
+  }
 }
 async function recentProjects() {
   const { projects } = await api('/api/projects/recent');
@@ -484,19 +487,34 @@ function sizeStatement(textarea) {
   textarea.style.height = 'auto';
   textarea.style.height = `${textarea.scrollHeight + 2}px`;
 }
+function sizePointGrid() {
+  for (const card of $('findings').querySelectorAll('[data-point-id]'))
+    card.style.setProperty('--rows', Math.max(1, Math.ceil(card.getBoundingClientRect().height)));
+}
+const pointSizeObserver = new ResizeObserver(sizePointGrid);
 function clearPointDrag() {
   draggedPointId = '';
-  for (const card of $('findings').querySelectorAll('.dragging, .drop-before, .drop-after'))
-    card.classList.remove('dragging', 'drop-before', 'drop-after');
+  for (const card of $('findings').querySelectorAll('.dragging, .drop-target'))
+    card.classList.remove('dragging', 'drop-target');
 }
-function markPointDrop(card, x, y) {
-  const rect = card.getBoundingClientRect();
-  const after = window.matchMedia('(max-width: 700px)').matches ? y > rect.top + rect.height / 2 : x > rect.left + rect.width / 2;
-  for (const item of $('findings').querySelectorAll('.drop-before, .drop-after')) item.classList.remove('drop-before', 'drop-after');
-  card.classList.add(after ? 'drop-after' : 'drop-before');
-  return after;
+function markPointDrop(card) {
+  for (const item of $('findings').querySelectorAll('.drop-target')) item.classList.remove('drop-target');
+  card.classList.add('drop-target');
 }
-async function reorderPointCard(sourceId, targetId, after = false) {
+function pointNeighbor(card, cards, key) {
+  const source = card.getBoundingClientRect();
+  const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+  const sign = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1;
+  const start = horizontal ? source.left : source.top;
+  const cross = horizontal ? source.top + source.height / 2 : source.left + source.width / 2;
+  return cards.filter(other => other !== card).map(other => {
+    const rect = other.getBoundingClientRect();
+    const primary = sign * ((horizontal ? rect.left : rect.top) - start);
+    const secondary = Math.abs((horizontal ? rect.top + rect.height / 2 : rect.left + rect.width / 2) - cross);
+    return { other, primary, score: primary + secondary };
+  }).filter(item => item.primary > 2).sort((a, b) => a.score - b.score)[0]?.other;
+}
+async function reorderPointCard(sourceId, targetId) {
   if (pointReorderBusy || sourceId === targetId) return;
   const projectPath = project.path;
   const container = $('findings');
@@ -506,7 +524,7 @@ async function reorderPointCard(sourceId, targetId, after = false) {
   if (!source || !target) return;
   const visibleIds = cards.map(card => card.dataset.pointId);
   const nextVisible = visibleIds.filter(id => id !== sourceId);
-  nextVisible.splice(nextVisible.indexOf(targetId) + Number(after), 0, sourceId);
+  nextVisible.splice(nextVisible.indexOf(targetId) + Number(visibleIds.indexOf(sourceId) < visibleIds.indexOf(targetId)), 0, sourceId);
   if (nextVisible.every((id, index) => id === visibleIds[index])) return;
   const visible = new Set(visibleIds);
   const queue = [...nextVisible];
@@ -607,11 +625,12 @@ function renderFindings(skipDraftId = '') {
   saveDrafts(skipDraftId);
   $('finding-count').textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'} · ${reviewIssues.length} failure${reviewIssues.length === 1 ? '' : 's'}`;
   renderModules(); renderFailures();
-  const container = $('findings'); container.replaceChildren();
+  const container = $('findings'); pointSizeObserver.disconnect(); container.replaceChildren();
   const deleted = $('deleted-points'); deleted.replaceChildren();
   const filter = $('review-filter').value;
   const active = findings.filter(finding => reviews[finding.id]?.status !== 'rejected');
   const shown = active.filter(finding => (reviews[finding.id]?.moduleId || '') === filter);
+  container.classList.toggle('empty', !shown.length);
   $('point-order-status').textContent = '';
   for (const finding of shown) {
     const review = reviews[finding.id] || {}, draft = drafts.get(finding.id) || {};
@@ -663,7 +682,10 @@ function renderFindings(skipDraftId = '') {
       await saveReview(finding, { status: 'rejected', moduleId: '' }, { statement: statement.value, tags: tags.input.value });
       await loadFindings(finding.id); notice('Point deleted from working Review. It remains in Saved points.', 'success');
     })); actions.append(remove);
-    const drag = element('button', 'point-drag-handle', '↕ Move'); drag.type = 'button'; drag.draggable = true;
+    const drag = element('button', 'point-drag-handle'); drag.type = 'button'; drag.draggable = true;
+    const grip = element('span', 'drag-grip'); grip.setAttribute('aria-hidden', 'true');
+    for (let index = 0; index < 6; index++) grip.append(element('span'));
+    drag.append(grip);
     drag.setAttribute('aria-label', `Reorder point: ${statement.value.slice(0, 80)}`);
     drag.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
     drag.title = 'Drag to reorder, or use arrow keys';
@@ -688,42 +710,41 @@ function renderFindings(skipDraftId = '') {
     drag.addEventListener('pointermove', event => {
       if (event.pointerType !== 'touch' || draggedPointId !== finding.id) return;
       const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-point-id]');
-      if (target && target !== card && container.contains(target)) markPointDrop(target, event.clientX, event.clientY);
+      if (target && target !== card && container.contains(target)) markPointDrop(target);
     });
     drag.addEventListener('pointerup', event => {
       if (event.pointerType !== 'touch' || draggedPointId !== finding.id) return;
       const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-point-id]');
-      const after = target?.classList.contains('drop-after');
       clearPointDrag();
-      if (target && target !== card && container.contains(target)) run(() => reorderPointCard(finding.id, target.dataset.pointId, after));
+      if (target && target !== card && container.contains(target)) run(() => reorderPointCard(finding.id, target.dataset.pointId));
     });
     drag.addEventListener('pointercancel', clearPointDrag);
     drag.addEventListener('keydown', event => {
-      const direction = ['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : ['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : 0;
-      if (!direction) return;
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       event.preventDefault();
       const cards = [...container.querySelectorAll('[data-point-id]')];
-      const next = cards[cards.indexOf(card) + direction];
-      if (next) run(() => reorderPointCard(finding.id, next.dataset.pointId, direction > 0));
+      const next = pointNeighbor(card, cards, event.key);
+      if (next) run(() => reorderPointCard(finding.id, next.dataset.pointId));
     });
     card.addEventListener('dragover', event => {
       if (!draggedPointId || draggedPointId === finding.id || pointReorderBusy) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-      markPointDrop(card, event.clientX, event.clientY);
+      markPointDrop(card);
     });
     card.addEventListener('drop', event => {
       if (!draggedPointId || draggedPointId === finding.id) return;
       event.preventDefault();
       const sourceId = draggedPointId;
-      const after = card.classList.contains('drop-after');
       clearPointDrag();
-      run(() => reorderPointCard(sourceId, finding.id, after));
+      run(() => reorderPointCard(sourceId, finding.id));
     });
     actions.append(drag);
     card.append(actions); container.append(card);
   }
+  for (const card of container.querySelectorAll('[data-point-id]')) pointSizeObserver.observe(card);
   for (const statement of container.querySelectorAll('textarea')) sizeStatement(statement);
+  sizePointGrid();
   if (!shown.length) container.append(element('p', 'muted', active.length ? 'No points in this filter.' : 'No active points yet. Extract source files to start review.'));
   for (const finding of findings.filter(item => reviews[item.id]?.status === 'rejected')) {
     const row = element('div', 'finding');
@@ -822,7 +843,7 @@ $('module-form').addEventListener('submit', event => run(async () => {
   $('module-form').reset(); renderFindings(); notice('Module created.', 'success');
 }));
 $('review-filter').addEventListener('change', () => renderFindings());
-window.addEventListener('resize', () => { for (const statement of $('findings').querySelectorAll('textarea')) sizeStatement(statement); });
+window.addEventListener('resize', () => { for (const statement of $('findings').querySelectorAll('textarea')) sizeStatement(statement); sizePointGrid(); });
 $('suggest-review').addEventListener('click', () => run(suggestReview));
 $('saved-search').addEventListener('input', renderSavedPoints);
 $('saved-filter').addEventListener('change', renderSavedPoints);
