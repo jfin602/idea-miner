@@ -23,6 +23,7 @@ html(lang='en')
         #recent-projects.recent-projects
         .project-actions
           button#browse-project(type='button') Browse for project…
+          button#delete-project.danger(type='button') Delete project…
         form#create-form.create-form
           label(for='project-name') New project name
           .form-row
@@ -35,7 +36,9 @@ html(lang='en')
             p.eyebrow CURRENT PROJECT
             h2#project-title
             p#project-path.project-path
-          button#switch-project(type='button') Change project
+          .toolbar-actions
+            button#reset-project.danger(type='button') Reset project
+            button#switch-project(type='button') Change project
         nav.step-nav(aria-label='Project steps')
           button#show-extract.step.active(type='button' aria-current='step') 1 · Extract
           button#show-review.step(type='button') 2 · Review
@@ -71,6 +74,7 @@ html(lang='en')
               div
                 label(for='point-limit') Points per excerpt
                 input#point-limit(type='number' min='1' max='20' value='8' required)
+            p.help Set the reasoning limit directly in LM Studio's model settings before starting extraction.
             .form-row
               button#refresh-models(type='button') Refresh model list
               span#model-status.muted
@@ -80,12 +84,36 @@ html(lang='en')
               button#stop-extraction(type='button' disabled) Stop
           .progress-panel
             span.eyebrow EXTRACTION PROGRESS
+            .model-stats
+              div
+                span.muted Model status
+                strong#model-phase(role='status' aria-live='polite') Idle
+              div
+                span.muted Tokens/s
+                strong#model-rate —
+            ul.model-steps(aria-label='Model response stages')
+              li#model-step-processing(data-state='waiting')
+                span.model-step-icon(aria-hidden='true')
+                span Processing
+              li#model-step-reasoning(data-state='waiting')
+                span.model-step-icon(aria-hidden='true')
+                span Reasoning
+              li#model-step-generating(data-state='waiting')
+                span.model-step-icon(aria-hidden='true')
+                span Generating
+            p.meter-note Live speed estimates streamed reasoning and answer text. Tokens/s runs from red at 0, through yellow at 15, to green at 30 or more. The final average uses reported completion tokens when available.
             .meter-head
-              span Files remaining
-              strong#file-progress-count 0 remaining
-            #file-progress-track.progress-track(role='progressbar' aria-label='Source files completed' aria-valuemin='0' aria-valuemax='0' aria-valuenow='0')
+              span Files completed
+              strong#file-progress-count 0 / 0 complete
+            #file-progress-track.progress-track(role='progressbar' aria-label='Files completed' aria-valuemin='0' aria-valuemax='1' aria-valuenow='0')
               #file-progress-fill.progress-fill.file-fill
             p#file-progress-label.meter-note No extraction started.
+            .meter-head
+              span Excerpts completed
+              strong#excerpt-progress-count 0 / 0 complete
+            #excerpt-progress-track.progress-track(role='progressbar' aria-label='Excerpts completed' aria-valuemin='0' aria-valuemax='1' aria-valuenow='0')
+              #excerpt-progress-fill.progress-fill.excerpt-fill
+            p#excerpt-progress-label.meter-note No extraction started.
             .meter-head
               span Data points collected
               strong#point-progress-count 0 / 0 saved
@@ -93,6 +121,25 @@ html(lang='en')
               #point-progress-fill.progress-fill.point-fill
             p#point-progress-label.meter-note New points appear as the model responds.
           h3 Model output
+          .console-key(aria-label='Model output color key')
+            span.console-key-label Key:
+            span
+              b.console-kind-decision D
+              |  decision
+            span
+              b.console-kind-proposal P
+              |  proposal
+            span
+              b.console-kind-idea I
+              |  idea
+            span
+              b.console-citation 12-14
+              |  cited lines
+            span
+              b.console-tags Tags
+              |  categories
+            span
+              b.console-statement Statement
           pre#model-output.output-log(aria-live='polite') No model output yet.
         section#review-panel.panel(aria-labelledby='review-title' hidden)
           .panel-head

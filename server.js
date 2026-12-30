@@ -42,6 +42,9 @@ async function recent() {
 async function remember(project) {
   const items = (await recent()).filter(item => item.path !== project.path);
   items.unshift({ path: project.path, name: project.info.name, lastOpened: Date.now() });
+  await writeRecent(items);
+}
+async function writeRecent(items) {
   await fs.mkdir(path.dirname(recentFile), { recursive: true });
   const temp = `${recentFile}.${process.pid}.partial`;
   await fs.writeFile(temp, `${JSON.stringify(items.slice(0, 30), null, 2)}\n`, { mode: 0o600 });
@@ -61,7 +64,7 @@ function projectPath(request) {
 
 app.get('/api/projects/recent', route(async (_request, response) => response.json({ projects: await recent() })));
 app.post('/api/pick-directory', route(async (request, response) => {
-  const title = request.body?.purpose === 'parent' ? 'Choose where to create the project' : 'Choose an Idea Miner project';
+  const title = request.body?.purpose === 'parent' ? 'Choose where to create the project' : request.body?.purpose === 'delete' ? 'Choose the Idea Miner project to delete' : 'Choose an Idea Miner project';
   try {
     const { stdout } = await runFile('zenity', ['--file-selection', '--directory', `--title=${title}`]);
     response.json({ path: stdout.trim() });
@@ -81,6 +84,17 @@ app.post('/api/projects/open', route(async (request, response) => {
   const project = await call(script('project'), ['inspect', projectPath(request)]);
   await remember(project);
   response.json(project);
+}));
+app.post('/api/projects/inspect', route(async (request, response) => {
+  response.json(await call(script('project'), ['inspect', projectPath(request)]));
+}));
+app.post('/api/projects/reset', route(async (request, response) => {
+  response.json(await call(script('project'), ['reset', projectPath(request)]));
+}));
+app.post('/api/projects/delete', route(async (request, response) => {
+  const result = await call(script('project'), ['delete', projectPath(request)]);
+  await writeRecent((await recent()).filter(item => item.path !== result.path));
+  response.json(result);
 }));
 app.post('/api/projects/settings', route(async (request, response) => {
   response.json(await call(script('project'), ['settings', projectPath(request)], request.body.config));

@@ -8,8 +8,8 @@ import * as storage from './storage.mjs';
 const [command, projectArg, sourceArg] = process.argv.slice(2);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const settingsDigest = config => digest(JSON.stringify([config.focus, config.prompt, config.model, config.chunkSize, config.pointLimit]));
-const emitProgress = (kind, count = 1) => {
-  if (process.env.IDEA_MINER_EVENTS === '1') process.stderr.write(`\x1e${JSON.stringify({ kind, count })}\n`);
+const emitProgress = (kind, count = 1, details = {}) => {
+  if (process.env.IDEA_MINER_EVENTS === '1') process.stderr.write(`\x1e${JSON.stringify({ kind, count, ...details })}\n`);
 };
 
 async function projectAt(input) {
@@ -88,7 +88,7 @@ async function saveRecord(project, record) {
   await atomicWrite(recordFile(project, record.id), `${JSON.stringify(record, null, 2)}\n`);
 }
 
-async function modelCall(model, system, user, onText) {
+async function modelCall(model, system, user, onText, onReasoning, onUsage) {
   const base = (process.env.LM_STUDIO_URL || 'http://127.0.0.1:1234/v1').replace(/\/$/, '');
   const requestedTimeout = Number(process.env.LM_STUDIO_TIMEOUT_MS);
   const timeoutMs = Number.isInteger(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 20 * 60 * 1000;
@@ -96,11 +96,13 @@ async function modelCall(model, system, user, onText) {
   try {
     const response = await fetch(`${base}/chat/completions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, max_tokens: 4096, ...(onText ? { stream: true } : {}) }),
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, max_tokens: 4096, ...(onText ? { stream: true, stream_options: { include_usage: true } } : {}) }),
       signal
     });
     if (!response.ok) throw new Error(`LM Studio returned ${response.status}: ${(await response.text()).slice(0, 500)}`);
     let text;
+    let finishReason;
+    let usage;
     if (onText && response.headers.get('content-type')?.includes('text/event-stream')) {
       text = '';
       let buffer = '';
@@ -108,8 +110,14 @@ async function modelCall(model, system, user, onText) {
       const accept = frame => {
         const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
         if (!data || data === '[DONE]') return;
-        const part = JSON.parse(data).choices?.[0]?.delta?.content;
-        if (typeof part === 'string') { text += part; onText(part); }
+        const event = JSON.parse(data);
+        const delta = event.choices?.[0]?.delta;
+        const part = delta?.content;
+        finishReason = event.choices?.[0]?.finish_reason || finishReason;
+        usage = event.usage || usage;
+        const reasoning = delta?.reasoning ?? delta?.reasoning_content;
+        if (typeof reasoning === 'string' && reasoning) onReasoning?.(reasoning);
+        if (typeof part === 'string' && part) { text += part; onText(part); }
       };
       for await (const chunk of response.body) {
         buffer += decoder.decode(chunk, { stream: true });
@@ -125,10 +133,17 @@ async function modelCall(model, system, user, onText) {
       if (buffer.trim()) accept(buffer);
     } else {
       const body = await response.text();
-      text = JSON.parse(body).choices?.[0]?.message?.content;
+      const result = JSON.parse(body);
+      text = result.choices?.[0]?.message?.content;
+      finishReason = result.choices?.[0]?.finish_reason;
+      usage = result.usage;
       if (typeof text === 'string') onText?.(text);
     }
-    if (typeof text !== 'string' || !text.trim()) throw new Error('LM Studio returned no text.');
+    if (typeof text !== 'string' || !text.trim()) {
+      const tokens = usage ? ` Completion tokens: ${usage.completion_tokens ?? 'unknown'}; reasoning tokens: ${usage.completion_tokens_details?.reasoning_tokens ?? 'unknown'}.` : '';
+      throw new Error(`LM Studio returned no text${finishReason ? ` (finish reason: ${finishReason})` : ''}.${tokens}`);
+    }
+    onUsage?.(usage);
     return text;
   } catch (error) {
     if (signal.aborted) throw new Error(`LM Studio did not finish within ${Math.round(timeoutMs / 1000)} seconds. The excerpt was saved as an error and can be retried.`);
@@ -138,15 +153,21 @@ async function modelCall(model, system, user, onText) {
 
 async function extractRange(project, source, first, last, depth = 0) {
   const id = excerptId(project, source, first, last);
+  const range = { path: source.path, first, last };
   const previous = await existingRecord(project, source, first, last);
   if (previous?.status === 'split') {
+    console.log(`Using saved split ${source.path}:L${first}-L${last}`);
+    emitProgress('excerpt-split', 1, range);
     const middle = Math.floor((first + last) / 2);
     await extractRange(project, source, first, middle, depth + 1);
     await extractRange(project, source, middle + 1, last, depth + 1);
     return;
   }
+  console.log(`--- Excerpt ${source.path}:L${first}-L${last} ---`);
+  emitProgress('excerpt-start', 1, range);
   if (previous?.status === 'done' || previous?.status === 'invalid') {
     console.log(`${previous.status === 'invalid' ? 'Saved failure for review' : 'Reused'} ${source.path}:L${first}-L${last}`);
+    emitProgress('excerpt-complete', 1, range);
     return;
   }
   const { contextStart, text } = numberedExcerpt(source.lines, source.speakers, first, last);
@@ -157,10 +178,27 @@ async function extractRange(project, source, first, last, depth = 0) {
   let lineBuffer = '';
   let partialRaw = '';
   let discovered = 0;
+  const requestStartedAt = performance.now();
+  let outputStartedAt = 0;
+  let streamStartedAt = 0;
+  let lastRateAt = 0;
+  let streamedChars = 0;
+  let reasoningStarted = false;
   const discoverLine = line => {
     if (/^\s*(?:(?:[-*]|\d+[.)])\s+)?[DPI]\s*\|/i.test(line)) { discovered++; emitProgress('point-discovered'); }
   };
+  const measureRate = chunk => {
+    const now = performance.now();
+    if (!streamStartedAt) streamStartedAt = now;
+    streamedChars += chunk.length;
+    if (now - lastRateAt >= 250 && now - streamStartedAt >= 250) {
+      emitProgress('model-rate', 1, { tokensPerSecond: streamedChars / 4 / ((now - streamStartedAt) / 1000) });
+      lastRateAt = now;
+    }
+  };
   const output = chunk => {
+    if (!outputStartedAt) { outputStartedAt = performance.now(); emitProgress('model-generating'); }
+    measureRate(chunk);
     process.stdout.write(chunk);
     partialRaw += chunk;
     lineBuffer += chunk;
@@ -169,9 +207,18 @@ async function extractRange(project, source, first, last, depth = 0) {
     for (const line of lines) discoverLine(line);
   };
   try {
-    const rawResponse = await modelCall(project.config.model, system, user, output);
+    let usage;
+    emitProgress('model-processing');
+    const rawResponse = await modelCall(project.config.model, system, user, output, reasoning => {
+      if (!reasoningStarted && !outputStartedAt) { reasoningStarted = true; emitProgress('model-reasoning'); }
+      measureRate(reasoning);
+    }, reported => { usage = reported; });
+    emitProgress('model-complete', 1, { completionTokens: Number.isInteger(usage?.completion_tokens) ? usage.completion_tokens : null,
+      elapsedMs: performance.now() - requestStartedAt });
     if (lineBuffer.trim()) discoverLine(lineBuffer);
     if (!rawResponse.endsWith('\n')) process.stdout.write('\n');
+    const reasoningUsed = usage?.completion_tokens_details?.reasoning_tokens;
+    console.log(`Model tokens: input ${usage?.prompt_tokens ?? 'unknown'}, generated ${usage?.completion_tokens ?? 'unknown'}, reasoning ${Number.isInteger(reasoningUsed) ? reasoningUsed : 'unreported'}.`);
     const result = validateResponse(rawResponse, source.path, first, last, source.speakers, project.config.pointLimit);
     const findings = result.findings.map((finding, index) => ({ ...finding, id: `${id}-${index + 1}`, issues: [...result.issues, ...finding.issues] }));
     if (findings.length !== discovered) emitProgress('points-adjusted', findings.length - discovered);
@@ -179,10 +226,15 @@ async function extractRange(project, source, first, last, depth = 0) {
     await saveRecord(project, { id, source: source.path, sourceHash: source.hash, settingsHash: project.settingsHash, first, last, contextStart, rawResponse, findings, issues: result.issues, status: result.issues.length || findings.some(finding => finding.issues.length) ? 'invalid' : 'done', settings: project.config });
     for (const _finding of findings) emitProgress('point-saved');
     discovered = 0;
+    console.log(`Saved ${source.path}:L${first}-L${last} (${findings.length} point${findings.length === 1 ? '' : 's'})`);
+    emitProgress('excerpt-complete', 1, range);
   } catch (error) {
+    emitProgress('model-failed');
     if (discovered) emitProgress('points-adjusted', -discovered);
     if (depth < 3 && first < last && /context|token|length|too large|peg-gemma4|LM Studio returned (400|413|422|500)/i.test(error.message)) {
       await saveRecord(project, { id, source: source.path, sourceHash: source.hash, settingsHash: project.settingsHash, first, last, contextStart, status: 'split', error: error.message, settings: project.config });
+      console.log(`Split ${source.path}:L${first}-L${last} into smaller excerpts`);
+      emitProgress('excerpt-split', 1, range);
       const middle = Math.floor((first + last) / 2);
       await extractRange(project, source, first, middle, depth + 1);
       await extractRange(project, source, middle + 1, last, depth + 1);
@@ -195,7 +247,9 @@ async function extractRange(project, source, first, last, depth = 0) {
 
 async function extractFile(project, relative) {
   const source = await sourceAt(project, relative);
-  for (const { first, last } of planExcerpts(source.lines, project.config.chunkSize)) await extractRange(project, source, first, last);
+  const ranges = planExcerpts(source.lines, project.config.chunkSize);
+  emitProgress('excerpt-planned', ranges.length, { path: relative });
+  for (const { first, last } of ranges) await extractRange(project, source, first, last);
 }
 
 async function currentFindings(project) {
@@ -326,6 +380,18 @@ async function document(project) {
   console.log(JSON.stringify({ path: output, text }));
 }
 
+async function resetProject(project) {
+  const findings = path.join(project.root, 'findings');
+  if (project.db) storage.clearDatabase(project.db);
+  else {
+    try { await fs.access(path.join(findings, 'idea-miner.sqlite')); throw new Error('An unrecognized SQLite file exists; reset stopped.'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  await fs.rm(path.join(findings, 'excerpts'), { recursive: true, force: true });
+  await fs.rm(path.join(findings, 'review.json'), { force: true });
+  await fs.rm(path.join(findings, 'technical-document.md'), { force: true });
+}
+
 try {
   if (command === 'init') storage.initializeDatabase(projectArg);
   else if (command === 'migrate') console.log(JSON.stringify(await storage.migrateDatabase(projectArg)));
@@ -338,6 +404,7 @@ try {
   else if (command === 'correct') await correctResponse(project);
   else if (command === 'suggest') await suggest(project);
   else if (command === 'document') await document(project);
+  else if (command === 'reset') await resetProject(project);
   else throw new Error('Unknown engine command.');
   project.db?.close();
   }

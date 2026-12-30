@@ -23,6 +23,8 @@ The separate `reviews` table stores human text, tags, kind, approval, duplicate 
 
 The CLI scripts remain the workflow owner; Express continues to call them. `idea-miner.json`, `raw/`, and generated `findings/technical-document.md` remain files. SQLite is the authoritative storage for new and migrated projects.
 
+Extraction sends one model request per planned excerpt. The CLI prints an excerpt header before its model response and a save or reuse marker afterward. The GUI receives file start/complete and excerpt plan/start/split/complete events for its three bars: files, excerpts, and saved points. Model processing/generating events follow the first streamed text boundary. Periodic live speed events estimate tokens from text length; the final average uses reported completion tokens over total request time when usage is available. Streaming model responses can appear before the excerpt finishes; a nonstreaming endpoint still returns its reply when the request completes.
+
 `saved-points.sh` reads all stored findings for the project's active storage format. The GUI presents one card per point, including historical findings that current extraction filters exclude. Cards show reviewed wording when available, citations, review status, and stable IDs; they do not mutate records.
 
 - Excerpts and their findings commit in one transaction. Each review commits atomically. Primary keys support ID reads; indexes support current-settings excerpt reads and ordered findings per excerpt.
@@ -43,7 +45,7 @@ Use temporary project fixtures to verify creation, extraction, resume, invalid o
 
 ## Configurable and future boundaries
 
-The focus paragraph, prompt template, selected model, excerpt size, and point limit are stored per project. LM Studio, direct Markdown input, and the current speaker headings are initial choices. A future source adapter can normalize LM Studio conversation JSON or Pi transcripts into Markdown before the same excerpt pipeline runs. Cross-batch grouping currently needs human comparison when more than 40 findings are present.
+The focus paragraph, prompt template, selected model, excerpt size, and point limit are stored per project. Reasoning limits are set in LM Studio's model settings. The model response reports actual token usage when LM Studio supplies it. Older project files may contain a `reasoningTokens` key; it is ignored and removed the next time settings are saved. Excerpts saved under the old Medium or High setting remain in history but are not reused under the simplified settings identity. LM Studio, direct Markdown input, and the current speaker headings are initial choices. A future source adapter can normalize LM Studio conversation JSON or Pi transcripts into Markdown before the same excerpt pipeline runs. Cross-batch grouping currently needs human comparison when more than 40 findings are present.
 
 ## Compact extraction output
 

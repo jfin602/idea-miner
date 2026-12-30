@@ -12,6 +12,59 @@ let savedPoints = [];
 let savedReviews = {};
 let savedEmptyExcerpts = 0;
 let extraction = null;
+const initialProgress = document.querySelector('.progress-panel').cloneNode(true);
+const modelStages = ['processing', 'reasoning', 'generating'];
+
+function setModelStage(stage) {
+  for (const name of modelStages) {
+    const node = $(`model-step-${name}`);
+    if (stage === 'reset') node.dataset.state = 'waiting';
+    else if (name === stage) node.dataset.state = 'active';
+    else if (node.dataset.state === 'active') node.dataset.state = 'done';
+  }
+  if (stage !== 'reset') $('model-phase').textContent = stage[0].toUpperCase() + stage.slice(1);
+}
+function stopModelStage(state = 'done') {
+  for (const name of modelStages) {
+    const node = $(`model-step-${name}`);
+    if (node.dataset.state === 'active') node.dataset.state = state;
+  }
+}
+function consoleLineClass(line) {
+  if (line.startsWith('=== ')) return 'console-file';
+  if (line.startsWith('--- Excerpt ')) return 'console-excerpt';
+  if (/^(?:Extracting |Saved |Reused |Using saved split |Split )/.test(line)) return 'console-status';
+  if (line.startsWith('Model tokens:')) return 'console-meta';
+  if (/^(?:Error:|LM Studio returned |Extraction paused:)/.test(line)) return 'console-error';
+  return '';
+}
+function consoleLineNode(line, complete = false) {
+  let node;
+  if (/^[DPI]\|/.test(line)) {
+    node = element('span', 'console-point');
+    const fields = line.split('|');
+    const colors = { D: 'console-kind-decision', P: 'console-kind-proposal', I: 'console-kind-idea' };
+    for (let index = 0; index < Math.min(fields.length, 4); index++) {
+      const value = index === 3 ? fields.slice(3).join('|') : fields[index];
+      const className = [colors[fields[0]], 'console-citation', 'console-tags', 'console-statement'][index];
+      node.append(element('span', className, value));
+      if (index < fields.length - 1 && index < 3) node.append(element('span', 'console-separator', '|'));
+    }
+  } else node = element('span', consoleLineClass(line), line);
+  if (complete) node.append(document.createTextNode('\n'));
+  return node;
+}
+function showModelRate(tokensPerSecond, label) {
+  if (!Number.isFinite(tokensPerSecond) || tokensPerSecond < 0) return;
+  const rate = $('model-rate');
+  rate.textContent = `${label === 'estimated' ? '~' : ''}${tokensPerSecond.toFixed(1)} ${label}`;
+  rate.style.color = `hsl(${Math.min(tokensPerSecond, 30) * 4} 85% 65%)`;
+}
+function clearModelRate() {
+  const rate = $('model-rate');
+  rate.textContent = '—';
+  rate.style.removeProperty('color');
+}
 
 function notice(message) { $('notice').textContent = message; $('notice').hidden = !message; }
 async function api(url, body) {
@@ -46,6 +99,7 @@ async function recentProjects() {
 }
 async function openProject(path) {
   project = await api('/api/projects/open', { project: path });
+  clearProjectDisplay();
   $('project-title').textContent = project.info.name;
   $('project-path').textContent = `Project folder: ${project.path}`;
   $('raw-path').textContent = `Raw folder: ${project.path}/raw`;
@@ -54,7 +108,7 @@ async function openProject(path) {
   $('system-prompt').value = config.prompt;
   $('chunk-size').value = config.chunkSize;
   $('point-limit').value = config.pointLimit;
-  await Promise.all([refreshSources(), refreshModels(), loadFindings(), recentProjects()]);
+  await Promise.all([refreshSources(), refreshModels(), loadFindings(), loadSavedPoints(), recentProjects()]);
   $('project-select').hidden = true;
   $('workspace').hidden = false;
   step('extract');
@@ -75,6 +129,36 @@ async function createProject(event) {
 async function browseProject() {
   const path = await chooseDirectory('project');
   if (path) await openProject(path);
+}
+function clearProjectDisplay() {
+  document.querySelector('.progress-panel').replaceWith(initialProgress.cloneNode(true));
+  $('model').value = '';
+  $('model-output').textContent = 'No model output yet.';
+  $('review-status').textContent = '';
+  $('suggestions').replaceChildren();
+  $('suggestions').hidden = true;
+  $('document-status').textContent = '';
+  $('document-preview').textContent = '';
+  $('saved-search').value = '';
+  $('saved-filter').value = 'all';
+}
+async function resetProject() {
+  if (extraction) throw new Error('Stop extraction before resetting this project.');
+  if (!window.confirm(`Are you sure you want to reset "${project.info.name}"?\n\nThis clears saved excerpts, findings, reviews, and the generated document. Settings and everything in raw/ will stay.`)) return;
+  await api('/api/projects/reset', { project: project.path });
+  clearProjectDisplay();
+  await Promise.all([loadFindings(), loadSavedPoints(), refreshSources()]);
+  step('extract');
+  notice('Project reset. Settings and raw files were kept.');
+}
+async function deleteProject() {
+  const path = await chooseDirectory('delete');
+  if (!path) return;
+  const selected = await api('/api/projects/inspect', { project: path });
+  if (!window.confirm(`Are you sure you want to delete "${selected.info.name}"?\n\nThe entire project directory will be permanently removed, including raw files and settings:\n${selected.path}`)) return;
+  await api('/api/projects/delete', { project: selected.path });
+  await recentProjects();
+  notice(`Deleted ${selected.path}`);
 }
 async function refreshSources() {
   const { sources } = await api(`/api/sources${projectQuery()}`);
@@ -118,22 +202,55 @@ async function startExtraction() {
   $('start-extraction').disabled = true;
   $('stop-extraction').disabled = false;
   const outputLog = $('model-output');
-  const outputText = document.createTextNode('');
-  outputLog.replaceChildren(outputText);
+  let outputPending = element('span');
+  outputLog.replaceChildren(outputPending);
+  let outputBuffer = '';
+  let excerptSeen = false;
+  const appendConsole = chunk => {
+    outputBuffer += chunk;
+    const lines = outputBuffer.split('\n');
+    outputBuffer = lines.pop();
+    const completed = document.createDocumentFragment();
+    for (const line of lines) {
+      if (line.startsWith('--- Excerpt ')) {
+        if (excerptSeen) completed.append(document.createTextNode('\n'));
+        excerptSeen = true;
+      }
+      completed.append(consoleLineNode(line, true));
+    }
+    outputPending.before(completed);
+    const nextPending = consoleLineNode(outputBuffer);
+    outputPending.replaceWith(nextPending);
+    outputPending = nextPending;
+  };
+  $('model-phase').textContent = 'Starting';
+  setModelStage('reset');
+  clearModelRate();
   let scrollQueued = false;
+  const filesPlanned = sources.length;
   let filesComplete = 0;
+  let excerptsPlanned = 0;
+  let excerptsComplete = 0;
   let pointsSaved = findings.length;
   let pointsDiscovered = pointsSaved;
   let currentFile = '';
+  let currentExcerpt = '';
   let pointFrames = Promise.resolve();
   let pendingDiscoveryPaint = false;
   const updateFiles = () => {
-    const remaining = sources.length - filesComplete;
-    $('file-progress-count').textContent = `${remaining} remaining · ${filesComplete} / ${sources.length} complete`;
-    $('file-progress-fill').style.width = `${sources.length ? filesComplete / sources.length * 100 : 0}%`;
-    $('file-progress-track').setAttribute('aria-valuemax', String(Math.max(sources.length, 1)));
+    $('file-progress-count').textContent = `${filesComplete} / ${filesPlanned} complete`;
+    $('file-progress-fill').style.width = `${filesPlanned ? filesComplete / filesPlanned * 100 : 0}%`;
+    $('file-progress-track').setAttribute('aria-valuemax', String(Math.max(filesPlanned, 1)));
     $('file-progress-track').setAttribute('aria-valuenow', String(filesComplete));
     $('file-progress-label').textContent = currentFile ? `Current file: ${currentFile}` : 'Starting extraction…';
+  };
+  const updateExcerpts = () => {
+    $('excerpt-progress-count').textContent = `${excerptsComplete} / ${excerptsPlanned} complete`;
+    $('excerpt-progress-fill').style.width = `${excerptsPlanned ? excerptsComplete / excerptsPlanned * 100 : 0}%`;
+    $('excerpt-progress-track').setAttribute('aria-valuemax', String(Math.max(excerptsPlanned, 1)));
+    $('excerpt-progress-track').setAttribute('aria-valuenow', String(excerptsComplete));
+    $('excerpt-progress-label').textContent = currentExcerpt ? `Current excerpt: ${currentExcerpt}` :
+      currentFile ? `Planning excerpts in ${currentFile}` : 'Starting extraction…';
   };
   const updatePoints = () => {
     $('point-progress-count').textContent = `${pointsSaved} / ${pointsDiscovered} saved`;
@@ -146,6 +263,7 @@ async function startExtraction() {
       pointsSaved ? 'All discovered points saved.' : 'Waiting for data points from the model.';
   };
   updateFiles();
+  updateExcerpts();
   updatePoints();
   try {
     const response = await fetch('/api/extract', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: project.path }), signal: extraction.signal });
@@ -164,9 +282,23 @@ async function startExtraction() {
         const event = JSON.parse(line);
         if (event.type === 'done') { failed = event.value !== 0; continue; }
         if (event.type === 'progress') {
-          const { kind, count = 1, path } = event.value;
-          if (kind === 'file-start') { currentFile = path; updateFiles(); }
-          if (kind === 'file-complete') { filesComplete++; currentFile = ''; updateFiles(); }
+          const { kind, count = 1, path, first, last } = event.value;
+          if (kind === 'file-start') { currentFile = path; updateFiles(); updateExcerpts(); }
+          if (kind === 'file-complete') { filesComplete += count; currentFile = ''; updateFiles(); updateExcerpts(); }
+          if (kind === 'excerpt-planned' || kind === 'excerpt-split') { excerptsPlanned += count; currentExcerpt = ''; updateExcerpts(); }
+          if (kind === 'excerpt-start') { currentExcerpt = `${path}:L${first}-L${last}`; $('model-phase').textContent = 'Checking excerpt'; setModelStage('reset'); clearModelRate(); updateExcerpts(); }
+          if (kind === 'excerpt-complete') { excerptsComplete += count; currentExcerpt = ''; updateExcerpts(); }
+          if (kind === 'model-processing') setModelStage('processing');
+          if (kind === 'model-reasoning') setModelStage('reasoning');
+          if (kind === 'model-generating') setModelStage('generating');
+          if (kind === 'model-rate') showModelRate(event.value.tokensPerSecond, 'estimated');
+          if (kind === 'model-complete') {
+            stopModelStage();
+            $('model-phase').textContent = 'Saving excerpt';
+            const { completionTokens, elapsedMs } = event.value;
+            if (completionTokens !== null && elapsedMs > 0) showModelRate(completionTokens / (elapsedMs / 1000), 'average');
+          }
+          if (kind === 'model-failed') { stopModelStage('failed'); $('model-phase').textContent = 'Model error'; }
           if (kind === 'point-discovered' || kind === 'points-adjusted') {
             pointsDiscovered = Math.max(pointsSaved, pointsDiscovered + count);
             updatePoints();
@@ -184,7 +316,7 @@ async function startExtraction() {
           }
           continue;
         }
-        outputText.appendData(event.value);
+        appendConsole(event.value);
         if (!scrollQueued) {
           scrollQueued = true;
           requestAnimationFrame(() => { outputLog.scrollTop = outputLog.scrollHeight; scrollQueued = false; });
@@ -193,11 +325,17 @@ async function startExtraction() {
     }
     await pointFrames;
     if (failed) throw new Error('The current excerpt failed. Read the output, then resume.');
-    $('file-progress-label').textContent = 'All source files complete.';
+    $('file-progress-label').textContent = 'All files complete.';
+    $('excerpt-progress-label').textContent = 'All excerpts complete.';
+    $('model-phase').textContent = 'Complete';
     notice('Extraction complete. Review the saved findings and failures.');
     step('review');
   } catch (error) {
-    if (currentFile) $('file-progress-label').textContent = `${error.name === 'AbortError' ? 'Stopped' : 'Paused'} at: ${currentFile}`;
+    const state = error.name === 'AbortError' ? 'Stopped' : 'Paused';
+    if (currentFile) $('file-progress-label').textContent = `${state} at: ${currentFile}`;
+    if (currentExcerpt || currentFile) $('excerpt-progress-label').textContent = `${state} at: ${currentExcerpt || currentFile}`;
+    $('model-phase').textContent = state;
+    stopModelStage('failed');
     notice(error.name === 'AbortError' ? 'Extraction stopped. Completed excerpts are saved; Start resumes them.' : `Extraction paused: ${error.message}`);
   } finally {
     extraction = null;
@@ -388,6 +526,8 @@ async function buildDocument() {
 
 $('create-form').addEventListener('submit', event => run(() => createProject(event)));
 $('browse-project').addEventListener('click', () => run(browseProject));
+$('delete-project').addEventListener('click', () => run(deleteProject));
+$('reset-project').addEventListener('click', () => run(resetProject));
 $('switch-project').addEventListener('click', () => { if (extraction) return notice('Stop extraction before changing projects.'); project = null; $('workspace').hidden = true; $('project-select').hidden = false; notice(''); });
 $('refresh-sources').addEventListener('click', () => run(refreshSources));
 $('open-raw').addEventListener('click', () => run(async () => {

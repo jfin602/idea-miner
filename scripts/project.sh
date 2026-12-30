@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-usage() { echo "Usage: $0 create <parent-dir> <new-name> | inspect <project-dir> | settings <project-dir> < JSON | migrate <project-dir>" >&2; exit 2; }
+usage() { echo "Usage: $0 create <parent-dir> <new-name> | inspect|reset|delete|migrate <project-dir> | settings <project-dir> < JSON" >&2; exit 2; }
 (( $# >= 2 )) || usage
 command=$1
 shift
@@ -22,11 +22,26 @@ case "$command" in
     node "$script_dir/engine.mjs" init "$project"
     jq -n --arg path "$project" --slurpfile info "$project/idea-miner.json" '{path:$path,info:$info[0]}'
     ;;
-  inspect|settings|migrate)
+  inspect|settings|migrate|reset|delete)
     (( $# == 1 )) || usage
     project=$(realpath -- "$1")
     [[ -d $project/raw && -f $project/idea-miner.json ]] || { echo 'Not an Idea Miner project.' >&2; exit 2; }
     jq -e '.app == "idea-miner" and .version == 1 and (.id | type == "string")' "$project/idea-miner.json" >/dev/null || { echo 'Invalid project manifest.' >&2; exit 2; }
+    if [[ $command == reset || $command == delete ]]; then
+      [[ -d $project/findings && $project != / && $project != "$HOME" && $project != "$script_dir" && $project != "$(dirname -- "$script_dir")" ]] || { echo 'Unsafe project directory.' >&2; exit 2; }
+      exec 8>"$project/findings/.migration.lock"
+      flock -n 8 || { echo 'Stop review or migration before changing this project.' >&2; exit 1; }
+      exec 9>"$project/findings/.extraction.lock"
+      flock -n 9 || { echo 'Stop extraction before changing this project.' >&2; exit 1; }
+      if [[ $command == reset ]]; then
+        node "$script_dir/engine.mjs" reset "$project"
+        jq -n --arg path "$project" --slurpfile info "$project/idea-miner.json" '{path:$path,info:$info[0]}'
+      else
+        rm -rf -- "$project"
+        jq -n --arg path "$project" '{path:$path,deleted:true}'
+      fi
+      exit
+    fi
     if [[ $command == migrate ]]; then
       mkdir -p -- "$project/findings"
       exec 8>"$project/findings/.migration.lock"
@@ -41,7 +56,7 @@ case "$command" in
       jq -e '(.focus|type=="string" and length>0) and (.prompt|type=="string" and contains("{{focus}}")) and (.model|type=="string") and (.chunkSize|type=="number" and .>=1000 and .<=30000 and floor==.) and (.pointLimit|type=="number" and .>=1 and .<=20 and floor==.)' <<< "$payload" >/dev/null || { echo 'Invalid extraction settings.' >&2; exit 2; }
       temporary=$(mktemp -- "$project/.idea-miner.XXXXXX")
       trap 'rm -f -- "$temporary"' EXIT
-      jq --argjson config "$payload" '.config = $config' "$project/idea-miner.json" > "$temporary"
+      jq --argjson config "$payload" '.config = ($config | del(.reasoningTokens))' "$project/idea-miner.json" > "$temporary"
       mv -- "$temporary" "$project/idea-miner.json"
     fi
     jq -n --arg path "$project" --slurpfile info "$project/idea-miner.json" '{path:$path,info:$info[0]}'

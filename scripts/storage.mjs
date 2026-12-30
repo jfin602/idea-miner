@@ -90,6 +90,11 @@ export function readReviews(db) { return Object.fromEntries(db.prepare('SELECT f
 export function saveReview(db, id, review) {
   transaction(db, () => db.prepare('INSERT OR REPLACE INTO reviews(finding_id, data_json) VALUES (?, ?)').run(id, JSON.stringify(review)));
 }
+export function clearDatabase(db) {
+  transaction(db, () => {
+    db.exec('DELETE FROM reviews; DELETE FROM findings; DELETE FROM excerpts;');
+  });
+}
 
 export async function migrateDatabase(root) {
   const destination = filename(root);
