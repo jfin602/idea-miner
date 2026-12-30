@@ -1,0 +1,133 @@
+doctype html
+html(lang='en')
+  head
+    meta(charset='utf-8')
+    meta(name='viewport' content='width=device-width, initial-scale=1')
+    title= title
+    link(rel='stylesheet' href='/styles.css')
+    script(type='module' src='/app.mjs')
+  body
+    main
+      header
+        p.eyebrow LOCAL PROJECT / SOURCE-BACKED IDEAS
+        h1 Idea Miner
+        p.intro Extract from Markdown sources, then review the evidence before writing a technical document.
+      p#notice.notice(role='status' aria-live='polite' hidden)
+      section#project-select.panel(aria-labelledby='select-title')
+        .panel-head
+          div
+            p.eyebrow PROJECT SELECT
+            h2#select-title Open a project
+          span.badge Local folders
+        p Choose a recent project, browse for an existing Idea Miner project, or create one in a new directory.
+        #recent-projects.recent-projects
+        .project-actions
+          button#browse-project(type='button') Browse for project…
+        form#create-form.create-form
+          label(for='project-name') New project name
+          .form-row
+            input#project-name(type='text' required maxlength='80' placeholder='My project' autocomplete='off')
+            button.primary(type='submit') Create project…
+          p.help Choose the folder that will contain the new project. Idea Miner immediately creates a new named directory and its raw/ folder inside it.
+      #workspace(hidden)
+        .workspace-toolbar
+          div
+            p.eyebrow CURRENT PROJECT
+            h2#project-title
+            p#project-path.project-path
+          button#switch-project(type='button') Change project
+        nav.step-nav(aria-label='Project steps')
+          button#show-extract.step.active(type='button' aria-current='step') 1 · Extract
+          button#show-review.step(type='button') 2 · Review
+          button#show-database.step(type='button') Saved points
+          button#show-document.step(type='button') 3 · Document
+        section#extract-panel.panel(aria-labelledby='extract-title')
+          .panel-head
+            div
+              p.eyebrow STEP 1 / EXTRACTION
+              h2#extract-title Scan the raw folder
+            span#source-count.badge 0 files
+          p Place Markdown files inside the project's raw folder. Subfolders are included.
+          p#raw-path.project-path
+          .form-row
+            button#open-raw(type='button') Open raw folder in file explorer
+            button#refresh-sources(type='button') Refresh files
+            span#source-summary.muted
+          ul#source-list.source-list
+          form#settings-form.settings-form
+            label(for='focus') What should be extracted?
+            textarea#focus(rows='4' required placeholder='Describe the useful details for this project.')
+            label(for='system-prompt') Extraction system prompt
+            textarea#system-prompt(rows='11' required spellcheck='false')
+            p.help Use {{focus}} where the project description belongs. Citation structure is checked after the model responds.
+            .settings-grid
+              div
+                label(for='model') LM Studio model
+                select#model(required)
+                  option(value='') Load model list…
+              div
+                label(for='chunk-size') Excerpt size (characters)
+                input#chunk-size(type='number' min='1000' max='30000' step='1000' value='12000' required)
+              div
+                label(for='point-limit') Points per excerpt
+                input#point-limit(type='number' min='1' max='20' value='8' required)
+            .form-row
+              button#refresh-models(type='button') Refresh model list
+              span#model-status.muted
+            .form-row
+              button.primary(type='submit') Save settings
+              button#start-extraction(type='button' disabled) Start / resume extraction
+              button#stop-extraction(type='button' disabled) Stop
+          .progress-panel
+            .progress-head
+              span.eyebrow EXTRACTION PROGRESS
+              strong#progress-count 0 / 0
+              span#progress-label No extraction started
+            .progress-track(role='progressbar' aria-label='Source files started' aria-valuemin='0' aria-valuemax='0' aria-valuenow='0')
+              #progress-fill.progress-fill
+          h3 Model output
+          pre#model-output.output-log(aria-live='polite') No model output yet.
+        section#review-panel.panel(aria-labelledby='review-title' hidden)
+          .panel-head
+            div
+              p.eyebrow STEP 2 / REVIEW
+              h2#review-title Refine findings
+            span#finding-count.badge 0 findings
+          p Check citations against their sources. Saved parsing failures appear first; correct them here without losing the original model reply. Edit wording and categories, mark duplicates, and approve only supported findings.
+          .form-row
+            button#suggest-review(type='button') Ask model for grouping suggestions
+            span#review-status.muted
+          #suggestions.suggestions(hidden)
+          #findings.findings
+        section#database-panel.panel(aria-labelledby='database-title' hidden)
+          .panel-head
+            div
+              p.eyebrow PROJECT DATABASE
+              h2#database-title Saved architecture points
+            span#saved-count.badge 0 points
+          p Browse every saved finding, including points from earlier source versions or settings. Open Review to edit current points.
+          .saved-controls
+            label(for='saved-search') Search points
+              input#saved-search(type='search' placeholder='Statement, category, source, or ID')
+            label(for='saved-filter') Show
+              select#saved-filter
+                option(value='all') All points
+                option(value='current') Current only
+                option(value='historical') Historical only
+                option(value='approved') Approved
+                option(value='pending') Pending
+                option(value='rejected') Rejected
+                option(value='invalid') Invalid
+            button#refresh-saved(type='button') Refresh
+          p#saved-summary.muted
+          #saved-points.saved-points
+        section#document-panel.panel(aria-labelledby='document-title' hidden)
+          .panel-head
+            div
+              p.eyebrow STEP 3 / DOCUMENT
+              h2#document-title Reviewed technical document
+          p This document includes approved findings only. Duplicate findings retain all citations; disagreement notes remain visible.
+          .form-row
+            button#build-document.primary(type='button') Build and save document
+            span#document-status.muted
+          pre#document-preview.document-preview

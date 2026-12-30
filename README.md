@@ -40,7 +40,7 @@ scripts/findings.sh /path/to/parent/my-project
 scripts/saved-points.sh /path/to/parent/my-project
 ```
 
-Extraction walks one source file at a time, makes bounded line-numbered excerpts, prints the active file and model output, and saves each result before moving on. Rerun `extract.sh` to resume completed excerpts. Invalid model output can be retried; rejected oversized excerpts are split into smaller ranges.
+Extraction walks one source file at a time, makes bounded line-numbered excerpts, prints the active file and model output, and saves each result before moving on. New projects ask the model for compact `kind|lines|tags|statement` records; `NONE` means no findings. The parser still accepts JSON replies from older project prompts and saved records. Rerun `extract.sh` to resume completed excerpts. Parsing failures are saved for manual correction and are not overwritten on resume; rejected oversized excerpts are split into smaller ranges.
 
 The model request waits up to 20 minutes by default. Set `LM_STUDIO_TIMEOUT_MS` if a selected local model needs a different deadline. A timeout saves an error record and pauses extraction at that file; rerunning retries it without repeating completed excerpts. The model's text appears after the response completes because the current endpoint request is not streamed.
 
@@ -53,6 +53,12 @@ scripts/document.sh /path/to/parent/my-project
 ```
 
 `suggest.sh` asks the selected model for category, duplicate, and disagreement suggestions; it does not apply them. `document.sh` writes `findings/technical-document.md` from approved findings only and prints its path and text as JSON. Invalid citations cannot be approved.
+
+The Review screen lists every current parsing failure, including replies with some partially parsed findings. It shows the original model reply and accepts a corrected compact response. A correction must pass the same citation and point-limit checks; the original reply remains stored. The CLI equivalent is:
+
+```sh
+printf '%s\n' '{"id":"EXCERPT_ID","response":"P|2|Architecture|Corrected point."}' | scripts/correct.sh /path/to/parent/my-project
+```
 
 ## GUI workflow
 
@@ -69,7 +75,7 @@ my-project/
     technical-document.md   # generated from approved findings
 ```
 
-The database stores source and settings hashes, line boundaries, raw model responses, status, errors, and settings snapshots for each excerpt. Each normalized finding is stored as JSON under its stable ID; human reviews have separate rows. Changed sources or settings make old records ineligible for reuse; they remain in the database.
+The database stores source and settings hashes, line boundaries, raw model responses, optional manual corrections, status, errors, and settings snapshots for each excerpt. Each normalized finding is stored as JSON under its stable ID; human reviews have separate rows. Changed sources or settings make old records ineligible for reuse; they remain in the database.
 
 Structural checks verify citation path, assigned line range, speaker label, required fields, and the point limit. They cannot prove a claim's meaning follows from the cited lines. The reviewer should read those lines before approval. Grouping suggestions compare batches of up to 40 findings, so cross-batch duplicates need manual review.
 
@@ -83,9 +89,8 @@ Projects created before SQLite continue using `findings/excerpts/*.json` and `fi
 scripts/project.sh migrate /path/to/parent/my-project
 ```
 
-Migration imports saved excerpts, findings, and reviews without calling the model. It verifies imported IDs and counts before the database becomes authoritative, leaves the JSON files in place, and is safe to repeat. It rejects a project with active extraction. After migration, reviews and extraction results go to SQLite. The default model prompt and response parser still use JSON.
+Migration imports saved excerpts, findings, and reviews without calling the model. It verifies imported IDs and counts before the database becomes authoritative, leaves the JSON files in place, and is safe to repeat. It rejects a project with active extraction. After migration, reviews and extraction results go to SQLite. Migration does not change the project's saved prompt; older JSON replies remain supported.
 
-## Proposed extraction output format
+## Compact extraction output
 
-To reduce generated tokens, the next model-output experiment is a [compact line format](docs/architecture.md#proposed-compact-extraction-output). This is separate from SQLite storage. The model would omit repeated source paths, speaker labels, and JSON field names; the extractor can derive path and speaker from each cited line. The CLI and GUI continue using JSON.
-# idea-miner
+New projects use the [compact line format](docs/architecture.md#compact-extraction-output). It omits repeated source paths, speaker labels, and JSON field names; the extractor derives path and speaker from each cited line. Existing projects keep their saved prompts unless you edit them in settings. Changing a prompt changes the settings hash, so their old extraction records remain stored but are no longer current. The CLI and GUI continue using JSON.
