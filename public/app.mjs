@@ -11,6 +11,7 @@ let reviews = {};
 let modules = [];
 let reviewIssues = [];
 let draggedPointId = '';
+let touchDragOrigin = null;
 let pointReorderBusy = false;
 const drafts = new Map();
 const correctionDrafts = new Map();
@@ -494,12 +495,23 @@ function sizePointGrid() {
 const pointSizeObserver = new ResizeObserver(sizePointGrid);
 function clearPointDrag() {
   draggedPointId = '';
-  for (const card of $('findings').querySelectorAll('.dragging, .drop-target'))
+  touchDragOrigin = null;
+  $('findings').classList.remove('drag-reordering');
+  for (const card of $('findings').querySelectorAll('.dragging, .drop-target')) {
     card.classList.remove('dragging', 'drop-target');
+    card.style.removeProperty('transform');
+  }
 }
 function markPointDrop(card) {
   for (const item of $('findings').querySelectorAll('.drop-target')) item.classList.remove('drop-target');
-  card.classList.add('drop-target');
+  card?.classList.add('drop-target');
+}
+function pointDropTarget(x, y, source) {
+  for (const hit of document.elementsFromPoint(x, y)) {
+    const card = hit.closest('[data-point-id]');
+    if (card && card !== source && $('findings').contains(card)) return card;
+  }
+  return null;
 }
 function pointNeighbor(card, cards, key) {
   const source = card.getBoundingClientRect();
@@ -698,25 +710,30 @@ function renderFindings(skipDraftId = '') {
       draggedPointId = finding.id;
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', finding.id);
+      const rect = card.getBoundingClientRect();
+      event.dataTransfer.setDragImage(card, event.clientX - rect.left, event.clientY - rect.top);
+      container.classList.add('drag-reordering');
       card.classList.add('dragging');
     });
     drag.addEventListener('dragend', clearPointDrag);
     drag.addEventListener('pointerdown', event => {
       if (event.pointerType !== 'touch' || pointReorderBusy) return;
       draggedPointId = finding.id;
+      touchDragOrigin = { x: event.clientX, y: event.clientY };
+      container.classList.add('drag-reordering');
       card.classList.add('dragging');
       drag.setPointerCapture(event.pointerId);
     });
     drag.addEventListener('pointermove', event => {
-      if (event.pointerType !== 'touch' || draggedPointId !== finding.id) return;
-      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-point-id]');
-      if (target && target !== card && container.contains(target)) markPointDrop(target);
+      if (event.pointerType !== 'touch' || draggedPointId !== finding.id || !touchDragOrigin) return;
+      card.style.transform = `translate(${event.clientX - touchDragOrigin.x}px, ${event.clientY - touchDragOrigin.y}px)`;
+      markPointDrop(pointDropTarget(event.clientX, event.clientY, card));
     });
     drag.addEventListener('pointerup', event => {
       if (event.pointerType !== 'touch' || draggedPointId !== finding.id) return;
-      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-point-id]');
+      const target = pointDropTarget(event.clientX, event.clientY, card);
       clearPointDrag();
-      if (target && target !== card && container.contains(target)) run(() => reorderPointCard(finding.id, target.dataset.pointId));
+      if (target) run(() => reorderPointCard(finding.id, target.dataset.pointId));
     });
     drag.addEventListener('pointercancel', clearPointDrag);
     drag.addEventListener('keydown', event => {

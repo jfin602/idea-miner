@@ -39,3 +39,11 @@ Changed: `public/app.mjs`, `public/styles.css`, `views/index.pug`, and `README.m
 Checks: JavaScript syntax, Pug render, diff whitespace check, and `npm test` passed (16 tests). In the temporary fixture project, the three-column grid had zero measured vertical gaps, all statement text fit, and no horizontal overflow. At 850px and 390px the grid became two and one columns with touching cards and full text. Editing a statement and expanding its citation grew the card without a visible gap. The six-square grip supported diagonal drags upward and downward across columns; the new order survived reopening. The browser reported no console errors. No active user project or live model was used.
 
 Risk and manual checks: Touch drag, another browser engine, and assistive technology were not directly checked.
+
+## Whole-card drag refinement — PASS
+
+Changed: `public/app.mjs`, `public/styles.css`, and `README.md`.
+
+Checks: JavaScript syntax, Pug render, diff whitespace check, and `npm test` passed (16 tests). In a temporary project using a fake model endpoint, the grip had a transparent background and zero border. Dragging by the grip moved a whole card, including when dropped over another card's statement field; the new order survived reopening. Browser console errors were absent. No active user project or live model was used.
+
+Risk and manual checks: The native whole-card drag preview could not be captured mid-drag; the browser test verified the reorder result and the preview element is the card. Touch dragging, another browser engine, and assistive technology were not directly checked.

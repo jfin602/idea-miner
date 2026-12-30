@@ -112,8 +112,10 @@ label { font-size: 12px; font-weight: 650; }
 .finding-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 10px; }
 .finding-head strong { color: var(--green); font-size: 12px; }
 .finding textarea { display: block; resize: none; overflow: hidden; }
-.finding.dragging { opacity: .5; }
+.finding.dragging { opacity: .8; position: relative; z-index: 2; }
+.findings.drag-reordering .finding:not(.dragging) * { pointer-events: none; }
 .finding.drop-target { outline: 2px solid var(--blue); outline-offset: -2px; }
+.point-drag-handle, .point-drag-handle:hover:not(:disabled) { background: transparent; border: 0; border-radius: 0; }
 .point-drag-handle { margin-left: auto; width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; cursor: grab; touch-action: none; }
 .drag-grip { display: grid; grid-template-columns: repeat(2, 4px); grid-auto-rows: 4px; gap: 3px; }
 .drag-grip span { background: #c3c3c3; border-radius: 1px; }
